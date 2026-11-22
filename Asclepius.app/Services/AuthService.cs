@@ -123,6 +123,7 @@ public class LocalAuthService : IAuthService
 
         CurrentUserId = account.Id;
         CurrentUsername = account.Username;
+        await ActivityLogger.LogAsync(db, ActivityAction.Login, "LocalAccount", account.Id, $"User '{account.Username}' logged in.");
         OnAuthStateChanged?.Invoke();
 
         return new AuthResponseDto
@@ -180,6 +181,7 @@ public class LocalAuthService : IAuthService
         account.ResetCode = null;
         account.ResetCodeExpiresAt = null;
         await db.UpdateAsync(account);
+        await ActivityLogger.LogAsync(db, ActivityAction.PasswordChanged, "LocalAccount", account.Id, "Password was updated.");
 
         return new AuthResponseDto { IsSuccess = true, Message = "Password reset successfully! You can now log in." };
     }
@@ -213,6 +215,11 @@ public class LocalAuthService : IAuthService
 
     public async Task LogoutAsync()
     {
+        if (CurrentUserId.HasValue)
+        {
+            var db = await GetDbAsync();
+            await ActivityLogger.LogAsync(db, ActivityAction.Logout, "LocalAccount", CurrentUserId, $"User '{CurrentUsername}' logged out.");
+        }
         SecureStorage.Default.Remove(UserIdKey);
         SecureStorage.Default.Remove(UsernameKey);
         SecureStorage.Default.Remove(RoleKey);

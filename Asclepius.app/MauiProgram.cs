@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.Logging;
+using Plugin.LocalNotification;
 
 namespace Asclepius.app
 {
@@ -9,6 +10,7 @@ namespace Asclepius.app
             var builder = MauiApp.CreateBuilder();
             builder
                 .UseMauiApp<App>()
+                .UseLocalNotification()
                 .ConfigureFonts(fonts =>
                 {
                     fonts.AddFont("OpenSans-Regular.ttf", "OpenSansRegular");
@@ -17,7 +19,7 @@ namespace Asclepius.app
             builder.Services.AddMauiBlazorWebView();
             builder.Services.AddSingleton<MedReminder.Data.AppDatabase>();
             builder.Services.AddSingleton<Asclepius.App.Services.IAuthService, Asclepius.App.Services.LocalAuthService>();
-
+            builder.Services.AddSingleton<Asclepius.App.Services.NotificationService>();
 #if DEBUG
             builder.Services.AddBlazorWebViewDeveloperTools();
     		builder.Logging.AddDebug();
