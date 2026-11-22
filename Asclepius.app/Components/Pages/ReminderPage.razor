@@ -1,0 +1,41 @@
+﻿<h3>ReminderPage</h3>
+
+@page "/reminders"
+@using Asclepius.App.Services
+@inject NotificationService NotificationService
+
+<div class="container py-3" style="max-width: 480px;">
+    <h3 class="fw-bold mb-1">🔔 Reminders & Alerts</h3>
+    <p class="text-muted small mb-4">Manage upcoming doses and device alarms</p>
+
+    <div class="card shadow-sm border-0 mb-3">
+        <div class="card-body">
+            <h5 class="card-title">Alarm Prototype Test</h5>
+            <p class="card-text text-muted small">
+                Tap below to schedule a real device notification 5 seconds from now.
+            </p>
+            <button class="btn btn-primary w-100" @onclick="TestNotification">
+                ⏰ Ring Test Alarm in 5 Seconds
+            </button>
+
+            @if (!string.IsNullOrEmpty(statusMsg))
+            {
+                <div class="alert @(isOk ? "alert-success" : "alert-danger") mt-3 mb-0 small">
+                    @statusMsg
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+@code {
+    private string statusMsg = "";
+    private bool isOk = false;
+
+    private async Task TestNotification()
+    {
+        var result = await NotificationService.SendTestAlarmAsync();
+        isOk = result.Ok;
+        statusMsg = result.Message;
+    }
+}
