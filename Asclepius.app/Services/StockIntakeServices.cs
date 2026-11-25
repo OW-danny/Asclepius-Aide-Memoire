@@ -154,6 +154,12 @@ public class StockIntakeService
                 cream.Touch();
                 conn.Insert(cream);
             }
+            string unit = category switch
+            {
+                MedicineCategory.Pill => "pills",
+                MedicineCategory.Syrup => "cc",
+                _ => "applications"
+            };
 
             // Create Medicine linking both MedicineType FK and Prescription FK
             var med = new Medicine
@@ -162,7 +168,7 @@ public class StockIntakeService
                 PrescriptionId = rx.Id,
                 Name = name.Trim(),
                 Form = category.ToString(),
-                Dosage = category == MedicineCategory.Syrup ? $"{doseAmount:0.#} cc" : $"{doseAmount:0.#} {baseType.UnitName}",
+                Dosage = $"{doseAmount:0.#} {unit}",
                 Instructions = instructions,
                 StartDate = DateTime.Today,
                 StockQuantity = initialStock,
@@ -231,22 +237,41 @@ public class StockIntakeService
             med.PrescribedRemaining = Math.Max(0, med.PrescribedRemaining - med.DoseAmount);
             med.Touch();
             conn.Update(med);
+            // Update an existing Pending/Snoozed reminder if one exists, otherwise log an extra intake
+            var pendingLog = conn.Table<DoseLog>()
+                .Where(d => !d.IsDeleted && d.MedicineId == med.Id &&
+                       (d.Status == DoseStatus.Pending || d.Status == DoseStatus.Snoozed))
+                .OrderBy(d => d.ScheduledAt)
+                .FirstOrDefault();
 
-            // Record DoseLog as Taken
-            var log = new DoseLog
+            if (pendingLog != null)
             {
-                MedicineId = med.Id,
-                MedicineName = med.Name,
-                Dosage = med.Dosage,
-                ScheduledAt = DateTime.UtcNow,
-                TakenAt = DateTime.UtcNow,
-                Status = DoseStatus.Taken
-            };
-            log.Touch();
-            conn.Insert(log);
+                pendingLog.Status = DoseStatus.Taken;
+                pendingLog.TakenAt = DateTime.UtcNow;
+                pendingLog.SnoozedUntil = null;
+                pendingLog.Touch();
+                conn.Update(pendingLog);
+            }
+            else
+            {
+                var log = new DoseLog
+                {
+                    MedicineId = med.Id,
+                    MedicineName = med.Name,
+                    Dosage = med.Dosage,
+                    ScheduledAt = DateTime.UtcNow,
+                    TakenAt = DateTime.UtcNow,
+                    Status = DoseStatus.Taken
+                };
+                log.Touch();
+                conn.Insert(log);
+            }
+
+            
 
             isLow = currentLeft <= med.LowStockThreshold;
         });
+
 
         if (isLow && !string.IsNullOrEmpty(medName))
         {

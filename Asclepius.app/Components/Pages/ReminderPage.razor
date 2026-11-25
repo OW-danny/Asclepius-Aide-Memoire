@@ -1,41 +1,364 @@
-﻿<h3>ReminderPage</h3>
-
-@page "/reminders"
+﻿@page "/reminders"
+@using MedReminder.Data
 @using Asclepius.App.Services
+@inject DoseSchedulerService Scheduler
+@inject StockIntakeService StockService
 @inject NotificationService NotificationService
 
-<div class="container py-3" style="max-width: 480px;">
-    <h3 class="fw-bold mb-1">🔔 Reminders & Alerts</h3>
-    <p class="text-muted small mb-4">Manage upcoming doses and device alarms</p>
-
-    <div class="card shadow-sm border-0 mb-3">
-        <div class="card-body">
-            <h5 class="card-title">Alarm Prototype Test</h5>
-            <p class="card-text text-muted small">
-                Tap below to schedule a real device notification 5 seconds from now.
-            </p>
-            <button class="btn btn-primary w-100" @onclick="TestNotification">
-                ⏰ Ring Test Alarm in 5 Seconds
-            </button>
-
-            @if (!string.IsNullOrEmpty(statusMsg))
-            {
-                <div class="alert @(isOk ? "alert-success" : "alert-danger") mt-3 mb-0 small">
-                    @statusMsg
-                </div>
-            }
+<div class="container py-3" style="max-width: 520px;">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h3 class="fw-bold mb-0">🔔 Reminders & Alarms</h3>
+            <small class="text-muted">Schedule medicines & check off doses</small>
         </div>
+        <button class="btn btn-primary btn-sm" @onclick="() => showAddForm = !showAddForm">
+            @(showAddForm ? "Close" : "+ Add Reminder")
+        </button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(bannerMessage))
+    {
+        <div class="alert @(isWarning ? "alert-warning" : "alert-success") small">
+            @bannerMessage
+        </div>
+    }
+
+    <!-- ADD MEDICINE TO REMINDER FORM -->
+    @if (showAddForm)
+    {
+        <div class="card shadow-sm border-0 mb-3 bg-light">
+            <div class="card-body">
+                <h6 class="fw-bold mb-3">⏰ Add Medicine to Reminders</h6>
+
+                @if (availableMedicines.Count == 0)
+                {
+                    <div class="alert alert-info small mb-0">
+                        You have no medicines in stock yet! Go to <strong>Stock & Intake</strong> to add a medicine first.
+                    </div>
+                }
+                else
+                {
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Select Medicine</label>
+                        <select class="form-select form-select-sm" @bind="selectedMedicineId">
+                            <option value="">-- Choose a medicine --</option>
+                            @foreach (var med in availableMedicines)
+                            {
+                                <option value="@med.Medicine.Id">
+                                    @med.TypeInfo.MedicineName (@med.StockDisplay left)
+                                </option>
+                            }
+                        </select>
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold">Reminder Time</label>
+                        <input type="time" class="form-control form-control-sm" @bind="selectedTime" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold d-block">Repeat On</label>
+                        <div class="d-flex flex-wrap gap-1">
+                            @foreach (var day in weekDays)
+                            {
+                                bool isChecked = (selectedDaysBitmask & day.Bit) != 0;
+                                <button type="button"
+                                        class="btn btn-sm @(isChecked ? "btn-primary" : "btn-outline-secondary")"
+                                        @onclick="() => ToggleDay(day.Bit)">
+                                    @day.Label
+                                </button>
+                            }
+                        </div>
+                    </div>
+
+                    <button class="btn btn-success btn-sm w-100" @onclick="SaveReminder">
+                        Save & Schedule Alarm
+                    </button>
+                }
+            </div>
+        </div>
+    }
+
+    <!-- SECTION 1: DOSES NEEDING ACTION (Pending / Snoozed / Missed) -->
+    <h6 class="fw-bold text-uppercase text-muted small mt-3 mb-2">Due & Upcoming Doses</h6>
+    @if (activeDoses.Count == 0)
+    {
+        <div class="card shadow-sm border-0 mb-3">
+            <div class="card-body text-center text-muted small py-4">
+                🎉 All caught up! No pending doses right now.
+            </div>
+        </div>
+    }
+    else
+    {
+        @foreach (var item in activeDoses)
+        {
+            var localTime = item.Log.ScheduledAt.ToLocalTime();
+            <div class="card shadow-sm border-0 mb-2">
+                <div class="card-body py-2 px-3">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <div>
+                            <strong class="d-block">@item.Log.MedicineName</strong>
+                            <small class="text-muted">
+                                @localTime.ToString("ddd HH:mm")
+                                @if (!string.IsNullOrEmpty(item.Log.Dosage))
+                                {
+                                    <span> • @item.Log.Dosage</span>
+                                }
+                                @if (item.Log.Status == DoseStatus.Snoozed && item.Log.SnoozedUntil.HasValue)
+                                {
+                                    <span class="text-warning fw-semibold">
+                                        • Until @item.Log.SnoozedUntil.Value.ToLocalTime().ToString("HH:mm")
+                                    </span>
+                                }
+                            </small>
+                        </div>
+                        <span class="badge @GetStatusBadgeClass(item.Log.Status)">
+                            @item.Log.Status
+                        </span>
+                    </div>
+
+                    <div class="d-flex gap-2 mt-2">
+                        <button class="btn btn-success btn-sm flex-fill" @onclick="() => HandleTake(item.Log.Id)">
+                            ✓ Taken
+                        </button>
+                        <button class="btn btn-warning btn-sm" @onclick="() => HandleSnooze(item.Log.Id)">
+                            💤 15m
+                        </button>
+                        <button class="btn btn-outline-secondary btn-sm" @onclick="() => HandleSkip(item.Log.Id)">
+                            ⏭️ Skip
+                        </button>
+                    </div>
+                </div>
+            </div>
+        }
+    }
+
+    <!-- COLLAPSIBLE COMPLETED / SKIPPED TODAY SECTION -->
+    @if (showCompleted)
+    {
+        <button class="btn btn-outline-danger btn-sm w-100 mb-2" @onclick="HandleClearCompleted">
+            🧹 Clear All Completed Logs (@completedDoses.Count)
+        </button>
+
+        @foreach (var item in completedDoses)
+        {
+            var localTime = item.Log.ScheduledAt.ToLocalTime();
+            <div class="card shadow-sm border-0 mb-2 opacity-75">
+                <div class="card-body py-2 px-3 d-flex justify-content-between align-items-center">
+                    <div>
+                        <strong class="d-block">@item.Log.MedicineName</strong>
+                        <small class="text-muted">
+                            Scheduled: @localTime.ToString("ddd HH:mm")
+                            @if (item.Log.TakenAt.HasValue)
+                            {
+                                <span> • Taken: @item.Log.TakenAt.Value.ToLocalTime().ToString("HH:mm")</span>
+                            }
+                            @if (!string.IsNullOrEmpty(item.Log.Dosage))
+                            {
+                                <span> • @item.Log.Dosage</span>
+                            }
+                        </small>
+                    </div>
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="badge @GetStatusBadgeClass(item.Log.Status)">@item.Log.Status</span>
+                        <button class="btn btn-outline-danger btn-sm py-0 px-2"
+                                title="Delete log"
+                                @onclick="() => HandleDeleteLog(item.Log.Id)">
+                            🗑️
+                        </button>
+                    </div>
+                </div>
+            </div>
+        }
+    }
+
+    <!-- SECTION 2: SCHEDULED REMINDER RULES -->
+    <h6 class="fw-bold text-uppercase text-muted small mt-4 mb-2">Active Reminder Rules</h6>
+    @if (rules.Count == 0)
+    {
+        <div class="text-muted small mb-3">No reminder rules set yet.</div>
+    }
+    else
+    {
+        @foreach (var r in rules)
+        {
+            <div class="card shadow-sm border-0 mb-2">
+                <div class="card-body py-2 px-3 d-flex justify-content-between align-items-center">
+                    <div>
+                        <div class="fw-semibold">@r.MedicineName</div>
+                        <small class="text-muted">
+                            At @DateTime.Today.Add(r.Rule.TimeOfDay).ToString("HH:mm") • @FormatDays(r.Rule.DaysOfWeek)
+                        </small>
+                    </div>
+                    <div class="d-flex gap-1">
+                        <button class="btn btn-sm @(r.Rule.IsEnabled ? "btn-outline-success" : "btn-outline-secondary")"
+                                @onclick="() => ToggleRule(r.Rule.Id)">
+                            @(r.Rule.IsEnabled ? "On" : "Paused")
+                        </button>
+                        <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteRule(r.Rule.Id)">
+                            🗑️
+                        </button>
+                    </div>
+                </div>
+            </div>
+        }
+    }
+
+    <!-- QUICK 5-SECOND TEST ALARM BUTTON -->
+    <div class="mt-4 text-center">
+        <button class="btn btn-outline-primary btn-sm" @onclick="TestAlarm">
+            ⏰ Test 5-Second Phone Notification
+        </button>
     </div>
 </div>
 
 @code {
-    private string statusMsg = "";
-    private bool isOk = false;
+    [SupplyParameterFromQuery]
+    public string? MedicineId { get; set; }
 
-    private async Task TestNotification()
+    private List<MedicineStockView> availableMedicines = new();
+    private List<DoseItemView> doses = new();
+    private List<ReminderRuleView> rules = new();
+
+    private List<DoseItemView> activeDoses => doses
+        .Where(d => d.Log.Status == DoseStatus.Pending ||
+                    d.Log.Status == DoseStatus.Snoozed ||
+                    d.Log.Status == DoseStatus.Missed)
+        .ToList();
+
+    private List<DoseItemView> completedDoses => doses
+        .Where(d => d.Log.Status == DoseStatus.Taken ||
+                    d.Log.Status == DoseStatus.Skipped)
+        .ToList();
+
+    private bool showAddForm = false;
+    private bool showCompleted = false;
+    private string selectedMedicineId = "";
+    private TimeOnly selectedTime = new(8, 0);
+    private int selectedDaysBitmask = 127; // Default: Every day
+
+    private string bannerMessage = "";
+    private bool isWarning = false;
+
+    private readonly (string Label, int Bit)[] weekDays = new[]
     {
-        var result = await NotificationService.SendTestAlarmAsync();
-        isOk = result.Ok;
-        statusMsg = result.Message;
+        ("Mon", 1), ("Tue", 2), ("Wed", 4), ("Thu", 8), ("Fri", 16), ("Sat", 32), ("Sun", 64)
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await LoadAll();
+
+        // If navigated here from StockPage's "Set Reminder" button, auto-open form & select medicine
+        if (!string.IsNullOrEmpty(MedicineId) && Guid.TryParse(MedicineId, out _))
+        {
+            selectedMedicineId = MedicineId;
+            showAddForm = true;
+        }
+    }
+
+    private async Task LoadAll()
+    {
+        availableMedicines = await StockService.GetStockListAsync();
+        doses = await Scheduler.GetUpcomingAndDueDosesAsync();
+        rules = await Scheduler.GetReminderRulesAsync();
+    }
+
+    private void ToggleDay(int bit)
+    {
+        selectedDaysBitmask ^= bit;
+        if (selectedDaysBitmask == 0) selectedDaysBitmask = bit; // Keep at least 1 day selected
+    }
+
+    private async Task SaveReminder()
+    {
+        if (!Guid.TryParse(selectedMedicineId, out var medId))
+        {
+            isWarning = true;
+            bannerMessage = "Please choose a medicine from the dropdown.";
+            return;
+        }
+
+        await Scheduler.AddReminderAsync(medId, selectedTime.ToTimeSpan(), selectedDaysBitmask);
+        showAddForm = false;
+        isWarning = false;
+        bannerMessage = $"Reminder scheduled for {selectedTime:HH:mm}!";
+        await LoadAll();
+    }
+
+    private async Task HandleTake(Guid doseLogId)
+    {
+        var res = await Scheduler.MarkDoseTakenAsync(doseLogId);
+        isWarning = res.LowStock;
+        bannerMessage = res.Message;
+        await LoadAll();
+    }
+
+    private async Task HandleSnooze(Guid doseLogId)
+    {
+        await Scheduler.SnoozeDoseAsync(doseLogId, 15);
+        isWarning = false;
+        bannerMessage = "Snoozed for 15 minutes! Alarm rescheduled.";
+        await LoadAll();
+    }
+
+    private async Task HandleSkip(Guid doseLogId)
+    {
+        await Scheduler.SkipDoseAsync(doseLogId);
+        isWarning = false;
+        bannerMessage = "Dose marked as Skipped.";
+        await LoadAll();
+    }
+
+    private async Task ToggleRule(Guid ruleId)
+    {
+        await Scheduler.ToggleReminderAsync(ruleId);
+        await LoadAll();
+    }
+
+    private async Task DeleteRule(Guid ruleId)
+    {
+        await Scheduler.DeleteReminderAsync(ruleId);
+        await LoadAll();
+    }
+
+    private async Task TestAlarm()
+    {
+        var res = await NotificationService.SendTestAlarmAsync();
+        isWarning = !res.Ok;
+        bannerMessage = res.Message;
+    }
+
+    private string GetStatusBadgeClass(DoseStatus status) => status switch
+    {
+        DoseStatus.Taken => "bg-success",
+        DoseStatus.Snoozed => "bg-warning text-dark",
+        DoseStatus.Missed => "bg-danger",
+        DoseStatus.Skipped => "bg-secondary",
+        _ => "bg-primary"
+    };
+    private async Task HandleDeleteLog(Guid doseLogId)
+    {
+        await Scheduler.DeleteDoseLogAsync(doseLogId);
+        isWarning = false;
+        bannerMessage = "Log removed.";
+        await LoadAll();
+    }
+
+    private async Task HandleClearCompleted()
+    {
+        await Scheduler.ClearCompletedDosesAsync();
+        showCompleted = false;
+        isWarning = false;
+        bannerMessage = "Cleared all completed/skipped logs!";
+        await LoadAll();
+    }
+
+    private string FormatDays(int mask)
+    {
+        if (mask == 127) return "Every day";
+        var names = weekDays.Where(d => (mask & d.Bit) != 0).Select(d => d.Label);
+        return string.Join(", ", names);
     }
 }

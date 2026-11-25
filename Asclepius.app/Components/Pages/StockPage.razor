@@ -2,6 +2,7 @@
 @using MedReminder.Data
 @using Asclepius.App.Services
 @inject StockIntakeService StockService
+@inject NavigationManager NavManager
 
 <div class="container py-3" style="max-width: 520px;">
     <div class="d-flex justify-content-between align-items-center mb-3">
@@ -13,6 +14,7 @@
             @(showAddForm ? "Close" : "+ Add Med")
         </button>
     </div>
+  
 
     @if (!string.IsNullOrEmpty(bannerMessage))
     {
@@ -137,9 +139,12 @@
                     </div>
 
                     <!-- Action Buttons -->
-                    <div class="d-flex gap-2">
+                    <div class="d-flex flex-wrap gap-2">
                         <button class="btn btn-success btn-sm flex-fill" @onclick="() => CheckReminderAndTakeDose(item.Medicine.Id)">
-                            ✓ Check Reminder (Take @item.Medicine.DoseAmount.ToString("0.#") @item.TypeInfo.UnitName)
+                            ✓ Take Dose (@item.Medicine.DoseAmount.ToString("0.#") @item.TypeInfo.UnitName)
+                        </button>
+                        <button class="btn btn-outline-primary btn-sm" @onclick="() => GoToSetReminder(item.Medicine.Id)">
+                            🔔 Set Reminder
                         </button>
                         <button class="btn btn-outline-danger btn-sm" @onclick="() => OpenArchiveModal(item)">
                             ☁️ Finish & Delete
@@ -245,7 +250,10 @@
         archiveFinishDate = DateTime.Today;
         archiveNote = "";
     }
-
+    private void GoToSetReminder(Guid medicineId)
+    {
+        NavManager.NavigateTo($"/reminders?medicineId={medicineId}");
+    }
     private async Task ConfirmUploadAndDelete()
     {
         if (archivingItem == null) return;
@@ -259,3 +267,6 @@
         await LoadData();
     }
 }
+
+
+

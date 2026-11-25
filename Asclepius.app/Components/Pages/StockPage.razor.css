@@ -1,0 +1,24 @@
+﻿
+.stock-card-ok {
+    border-left: 5px solid #0284c7 !important;
+}
+
+.stock-card-low {
+    border-left: 5px solid #ef4444 !important;
+    background: linear-gradient(to right, #fff5f5, #ffffff);
+}
+
+.rx-progress-bg {
+    height: 8px;
+    background-color: #e2e8f0;
+    border-radius: 99px;
+    overflow: hidden;
+    margin-top: 6px;
+}
+
+.rx-progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #0284c7, #10b981);
+    border-radius: 99px;
+    transition: width 0.3s ease;
+}

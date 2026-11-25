@@ -21,6 +21,7 @@ namespace Asclepius.app
             builder.Services.AddSingleton<Asclepius.App.Services.IAuthService, Asclepius.App.Services.LocalAuthService>();
             builder.Services.AddSingleton<Asclepius.App.Services.NotificationService>();
             builder.Services.AddSingleton<Asclepius.App.Services.StockIntakeService>();
+            builder.Services.AddSingleton<Asclepius.App.Services.DoseSchedulerService>();
 #if DEBUG
             builder.Services.AddBlazorWebViewDeveloperTools();
     		builder.Logging.AddDebug();

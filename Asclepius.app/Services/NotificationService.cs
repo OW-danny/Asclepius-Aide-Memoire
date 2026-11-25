@@ -13,7 +13,6 @@ public class NotificationService
         _database = database;
     }
 
-    // 1. Check & Ask Permission (Required on Android 13+ and iOS)
     public async Task<bool> EnsurePermissionAsync()
     {
         try
@@ -30,7 +29,6 @@ public class NotificationService
         }
     }
 
-    // 2. Quick 5-Second Test Alarm (To verify your device works right now!)
     public async Task<(bool Ok, string Message)> SendTestAlarmAsync()
     {
         try
@@ -59,6 +57,7 @@ public class NotificationService
             return (false, $"Could not schedule notification: {ex.Message}");
         }
     }
+
     public async Task SendLowStockAlertAsync(string medicineName, string remainingDisplay)
     {
         try
@@ -79,16 +78,37 @@ public class NotificationService
 
             await LocalNotificationCenter.Current.Show(request);
         }
-        catch
-        {
-            // Ignore on unsupported desktop targets
-        }
+        catch { }
     }
 
-    // 3. Schedule Next Pending DoseLogs (Respects iOS 64-Notification Limit!)
+    public async Task ScheduleSnoozeAlarmAsync(DoseLog dose, DateTime snoozeUntilUtc)
+    {
+        try
+        {
+            if (!await EnsurePermissionAsync()) return;
+
+            var request = new NotificationRequest
+            {
+                NotificationId = Math.Abs($"snooze_{dose.Id}".GetHashCode()),
+                Title = $"💤 Snoozed Reminder: {dose.MedicineName}",
+                Description = string.IsNullOrEmpty(dose.Dosage)
+                    ? "Your snoozed medicine reminder is due now!"
+                    : $"Time for {dose.Dosage} of {dose.MedicineName}",
+                Schedule = new NotificationRequestSchedule
+                {
+                    NotifyTime = snoozeUntilUtc.ToLocalTime()
+                }
+            };
+
+            await LocalNotificationCenter.Current.Show(request);
+        }
+        catch { }
+    }
+
     public async Task RefreshUpcomingAlarmsAsync()
     {
-        var settings = await (await _database.GetAsync()).FindAsync<UserSettings>(1);
+        var db = await _database.GetAsync();
+        var settings = await db.FindAsync<UserSettings>(1);
         if (settings != null && !settings.NotificationsEnabled)
         {
             LocalNotificationCenter.Current.CancelAll();
@@ -98,22 +118,19 @@ public class NotificationService
         if (!await EnsurePermissionAsync())
             return;
 
-        var db = await _database.GetAsync();
         var nowUtc = DateTime.UtcNow;
-        var windowEndUtc = nowUtc.AddDays(3); // Only next 3 days
+        var windowEndUtc = nowUtc.AddDays(3);
 
         var upcoming = await db.Table<DoseLog>()
             .Where(d => !d.IsDeleted && d.Status == DoseStatus.Pending && d.ScheduledAt > nowUtc && d.ScheduledAt <= windowEndUtc)
             .OrderBy(d => d.ScheduledAt)
-            .Take(50) // Safe buffer under iOS's 64-notification limit
+            .Take(50)
             .ToListAsync();
 
-        // Clear old pending schedules and re-register cleanly
         LocalNotificationCenter.Current.CancelAll();
 
         foreach (var dose in upcoming)
         {
-            // Convert DoseLog Guid to a stable integer NotificationId
             int notifId = Math.Abs(dose.Id.GetHashCode());
             var localTime = dose.ScheduledAt.ToLocalTime();
 
@@ -135,11 +152,7 @@ public class NotificationService
             {
                 await LocalNotificationCenter.Current.Show(request);
             }
-            catch
-            {
-                // Avoid crashing if exact-alarm permission is restricted on Android 14+
-            }
+            catch { }
         }
     }
 }
-
