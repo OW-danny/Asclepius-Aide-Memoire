@@ -54,22 +54,90 @@ public class Prescription : SyncEntity
     public bool IsArchived { get; set; }
 }
 
+public enum MedicineCategory { Pill = 0, Syrup = 1, Cream = 2 }
+
+// Base Superclass Table: MEDICINE_TYPE (mId, medicineName, expireDate)
+public class MedicineType : SyncEntity
+{
+    // Alias so code can use MId matching the EER diagram while keeping SyncEntity.Id!
+    [Ignore]
+    public Guid MId
+    {
+        get => Id;
+        set => Id = value;
+    }
+
+    [NotNull, MaxLength(Limits.MedicineName)]
+    public string MedicineName { get; set; } = "";
+
+    public DateTime ExpireDate { get; set; } = DateTime.Today.AddYears(1);
+
+    // Disjoint & Total discriminator: every MedicineType is strictly Pill, Syrup, or Cream
+    public MedicineCategory Category { get; set; }
+
+    // Polymorphic helpers overridden by subclasses
+    public virtual string UnitName => "doses";
+    public virtual string FormatStock(decimal fallbackStock) => $"{fallbackStock:0.##} {UnitName}";
+}
+
+// Subclass 1: PILL (int numberOfIntakes)
+public class Pill : MedicineType
+{
+    public Pill() { Category = MedicineCategory.Pill; }
+    public int NumberOfIntakes { get; set; }
+
+    public override string UnitName => "pills";
+    public override string FormatStock(decimal fallbackStock) => $"{NumberOfIntakes} pills";
+}
+
+// Subclass 2: SYRUP (decimal cc)
+public class Syrup : MedicineType
+{
+    public Syrup() { Category = MedicineCategory.Syrup; }
+    public decimal Cc { get; set; }
+
+    public override string UnitName => "cc";
+    public override string FormatStock(decimal fallbackStock) => $"{Cc:0.#} cc";
+}
+
+// Subclass 3: CREAM
+public class Cream : MedicineType
+{
+    public Cream() { Category = MedicineCategory.Cream; }
+    public override string UnitName => "applications";
+}
+
+// Local Outbox / Web Upload Record (holds ONLY: medicine, start date, finish date, note)
+public class WebArchiveOutbox
+{
+    [PrimaryKey] public Guid Id { get; set; } = Guid.NewGuid();
+    public string MedicineName { get; set; } = "";
+    public DateTime DateOfUse { get; set; }
+    public DateTime DateFinished { get; set; }
+    public string Note { get; set; } = "";
+    public bool IsUploadedToServer { get; set; }
+}
+
 public class Medicine : SyncEntity
 {
-    [Indexed] public Guid? PrescriptionId { get; set; }
+    [Indexed] public Guid MedicineTypeId { get; set; }                   // FK -> MedicineType (mId)
+    [Indexed] public Guid? PrescriptionId { get; set; }                  // FK -> Prescription
+
     [NotNull, MaxLength(Limits.MedicineName)] public string Name { get; set; } = "";
-    [MaxLength(Limits.Form)] public string? Form { get; set; }          // e.g. "Tablet", "Syrup"
-    [MaxLength(Limits.Dosage)] public string? Dosage { get; set; }      // e.g. "500mg"
-    public string? Instructions { get; set; }                            // e.g. "Take after food"
+    [MaxLength(Limits.Form)] public string? Form { get; set; }           // "Pill", "Syrup", "Cream"
+    [MaxLength(Limits.Dosage)] public string? Dosage { get; set; }       // e.g. "500mg" or "5cc"
+    public string? Instructions { get; set; }
     public string? Notes { get; set; }
-    public DateTime StartDate { get; set; } = DateTime.Today;            // only the date part is synced
-    public DateTime? EndDate { get; set; }                               // only the date part is synced
+    public DateTime StartDate { get; set; } = DateTime.Today;
+    public DateTime? EndDate { get; set; }
     public bool IsActive { get; set; } = true;
 
-    // Stock & Refill tracking
-    public int StockQuantity { get; set; } = 0;
-    public int LowStockThreshold { get; set; } = 5;
-    public int DoseQuantity { get; set; } = 1;                           // units deducted per Taken dose
+    // Stock, Dose & Prescription Tracking
+    public decimal StockQuantity { get; set; } = 0;                      // Fallback / Cream applications left
+    public decimal LowStockThreshold { get; set; } = 5;                  // Triggers low-supply alert
+    public decimal DoseAmount { get; set; } = 1;                         // e.g. 1 pill or 5.0 cc per intake
+    public decimal PrescribedTotal { get; set; } = 0;                    // Total prescribed by doctor
+    public decimal PrescribedRemaining { get; set; } = 0;                // Goes down on each intake!
 }
 
 public class Reminder : SyncEntity
@@ -293,9 +361,7 @@ public static class SyncMapper
         StartDate = FormatDate(m.StartDate),
         EndDate = m.EndDate.HasValue ? FormatDate(m.EndDate.Value) : null,
         IsActive = m.IsActive,
-        StockQuantity = m.StockQuantity,
-        LowStockThreshold = m.LowStockThreshold,
-        DoseQuantity = m.DoseQuantity,
+ 
         IsDeleted = m.IsDeleted,
         UpdatedAt = ToUtc(m.UpdatedAt)
     };
@@ -314,7 +380,7 @@ public static class SyncMapper
         IsActive = d.IsActive,
         StockQuantity = d.StockQuantity,
         LowStockThreshold = d.LowStockThreshold,
-        DoseQuantity = d.DoseQuantity,
+       
         IsDeleted = d.IsDeleted,
         UpdatedAt = ToUtc(d.UpdatedAt),
         IsDirty = false
@@ -466,6 +532,12 @@ public class AppDatabase
             await db.CreateTableAsync<SyncState>();
             await db.CreateTableAsync<LocalAccount>();
             await db.CreateTableAsync<UserSettings>();
+            await db.CreateTableAsync<MedicineType>();
+            await db.CreateTableAsync<Pill>();
+            await db.CreateTableAsync<Syrup>();
+            await db.CreateTableAsync<Cream>();
+            await db.CreateTableAsync<WebArchiveOutbox>();
+
 
             await db.InsertOrReplaceAsync(
                 (await db.FindAsync<SyncState>(1)) ?? new SyncState { Id = 1 });

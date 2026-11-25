@@ -1,0 +1,261 @@
+﻿@page "/stock"
+@using MedReminder.Data
+@using Asclepius.App.Services
+@inject StockIntakeService StockService
+
+<div class="container py-3" style="max-width: 520px;">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h3 class="fw-bold mb-0">💊 Medicine Intake & Stock</h3>
+            <small class="text-muted">Stock, Prescription Progress & Web Archive</small>
+        </div>
+        <button class="btn btn-primary btn-sm" @onclick="() => showAddForm = !showAddForm">
+            @(showAddForm ? "Close" : "+ Add Med")
+        </button>
+    </div>
+
+    @if (!string.IsNullOrEmpty(bannerMessage))
+    {
+        <div class="alert @(isWarningBanner ? "alert-warning" : "alert-success") small">
+            @bannerMessage
+        </div>
+    }
+
+    <!-- QUICK ADD FORM (Create MedicineType: Pill / Syrup / Cream + Prescription) -->
+    @if (showAddForm)
+    {
+        <div class="card shadow-sm border-0 mb-3 bg-light">
+            <div class="card-body">
+                <h6 class="fw-bold mb-3">Add Medicine Type & Prescription</h6>
+
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold">Medicine Name</label>
+                    <input class="form-control form-control-sm" @bind="newName" placeholder="e.g. Amoxicillin or Cough Syrup" />
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Type (Inheritance)</label>
+                        <select class="form-select form-select-sm" @bind="newCategory">
+                            <option value="@MedicineCategory.Pill">Pill (int intakes)</option>
+                            <option value="@MedicineCategory.Syrup">Syrup (decimal cc)</option>
+                            <option value="@MedicineCategory.Cream">Cream</option>
+                        </select>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Expire Date</label>
+                        <input type="date" class="form-control form-control-sm" @bind="newExpireDate" />
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold">Stock (@GetUnitHint())</label>
+                        <input type="number" step="0.5" class="form-control form-control-sm" @bind="newStock" />
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold">Dose / Intake</label>
+                        <input type="number" step="0.5" class="form-control form-control-sm" @bind="newDoseAmount" />
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold">Prescribed Total</label>
+                        <input type="number" step="0.5" class="form-control form-control-sm" @bind="newPrescribed" />
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Low Stock Alert At</label>
+                        <input type="number" class="form-control form-control-sm" @bind="newLowThreshold" />
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Doctor (Prescription)</label>
+                        <input class="form-control form-control-sm" @bind="newDoctor" placeholder="Dr. Smith" />
+                    </div>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">General Info / Instructions</label>
+                    <input class="form-control form-control-sm" @bind="newInstructions" placeholder="Take after meals" />
+                </div>
+
+                <button class="btn btn-success btn-sm w-100" @onclick="SaveNewMedicine">Save to Phone</button>
+            </div>
+        </div>
+    }
+
+    <!-- ACTIVE MEDICINE CARDS -->
+    @if (items.Count == 0)
+    {
+        <div class="text-center text-muted py-5">
+            <p>No active medicines in stock yet. Tap <strong>+ Add Med</strong> above to test Pills, Syrups, or Creams!</p>
+        </div>
+    }
+    else
+    {
+        @foreach (var item in items)
+        {
+            <div class="card shadow-sm border-0 mb-3">
+                <div class="card-body">
+                    <!-- Header: Name + Type Badge + Warnings -->
+                    <div class="d-flex justify-content-between align-items-start mb-2">
+                        <div>
+                            <h5 class="fw-bold mb-0">@item.TypeInfo.MedicineName</h5>
+                            <span class="badge bg-info text-dark me-1">@item.TypeInfo.Category</span>
+                            <small class="text-muted">Exp: @item.TypeInfo.ExpireDate.ToString("yyyy-MM-dd")</small>
+                        </div>
+                        @if (item.IsLowStock)
+                        {
+                            <span class="badge bg-danger">⚠️ LOW SUPPLY</span>
+                        }
+                        @if (item.IsExpired)
+                        {
+                            <span class="badge bg-dark">EXPIRED</span>
+                        }
+                    </div>
+
+                    <!-- General Info & Prescription FK -->
+                    <div class="small text-muted mb-2">
+                        <div><strong>Rx Doctor:</strong> @(item.Prescription?.DoctorName ?? "N/A")</div>
+                        @if (!string.IsNullOrEmpty(item.Medicine.Instructions))
+                        {
+                            <div><strong>Info:</strong> @item.Medicine.Instructions</div>
+                        }
+                        <div><strong>Started:</strong> @item.Medicine.StartDate.ToString("yyyy-MM-dd") | <strong>Per Dose:</strong> @item.Medicine.DoseAmount.ToString("0.#") @item.TypeInfo.UnitName</div>
+                    </div>
+
+                    <!-- Stock Left vs Prescription Left -->
+                    <div class="p-2 rounded bg-light mb-3 small">
+                        <div class="d-flex justify-content-between">
+                            <span><strong>Left in Stock:</strong></span>
+                            <span class="fw-bold @(item.IsLowStock ? "text-danger" : "text-primary")">@item.StockDisplay</span>
+                        </div>
+                        <div class="d-flex justify-content-between mt-1">
+                            <span><strong>Left in Prescription:</strong></span>
+                            <span class="fw-bold">@item.Medicine.PrescribedRemaining.ToString("0.#") / @item.Medicine.PrescribedTotal.ToString("0.#") @item.TypeInfo.UnitName</span>
+                        </div>
+                    </div>
+
+                    <!-- Action Buttons -->
+                    <div class="d-flex gap-2">
+                        <button class="btn btn-success btn-sm flex-fill" @onclick="() => CheckReminderAndTakeDose(item.Medicine.Id)">
+                            ✓ Check Reminder (Take @item.Medicine.DoseAmount.ToString("0.#") @item.TypeInfo.UnitName)
+                        </button>
+                        <button class="btn btn-outline-danger btn-sm" @onclick="() => OpenArchiveModal(item)">
+                            ☁️ Finish & Delete
+                        </button>
+                    </div>
+                </div>
+            </div>
+        }
+    }
+
+    <!-- UPLOAD TO WEB & DELETE FROM MOBILE PANEL -->
+    @if (archivingItem != null)
+    {
+        <div class="card border-danger shadow mt-3">
+            <div class="card-header bg-danger text-white fw-bold small">
+                Upload to Web Server & Remove from Mobile
+            </div>
+            <div class="card-body">
+                <p class="small mb-2">
+                    Uploads <strong>only</strong>: <em>@archivingItem.TypeInfo.MedicineName</em>, Date Started (<em>@archivingItem.Medicine.StartDate.ToString("yyyy-MM-dd")</em>), Finish Date, and Note—then deletes it from your phone.
+                </p>
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold">Finish Date</label>
+                    <input type="date" class="form-control form-control-sm" @bind="archiveFinishDate" />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">Effect / Outcome Note (for Web Archive)</label>
+                    <textarea class="form-control form-control-sm" rows="2" @bind="archiveNote" placeholder="e.g. Symptoms cleared after 7 days, slight drowsiness"></textarea>
+                </div>
+                <div class="d-flex gap-2">
+                    <button class="btn btn-danger btn-sm flex-fill" @onclick="ConfirmUploadAndDelete">Upload & Delete from Phone</button>
+                    <button class="btn btn-secondary btn-sm" @onclick="() => archivingItem = null">Cancel</button>
+                </div>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    private List<MedicineStockView> items = new();
+    private string bannerMessage = "";
+    private bool isWarningBanner = false;
+    private bool showAddForm = false;
+
+    // New Medicine Form Fields
+    private string newName = "";
+    private MedicineCategory newCategory = MedicineCategory.Pill;
+    private DateTime newExpireDate = DateTime.Today.AddYears(1);
+    private decimal newStock = 20;
+    private decimal newDoseAmount = 1;
+    private decimal newPrescribed = 14;
+    private decimal newLowThreshold = 5;
+    private string newDoctor = "Dr. Smith";
+    private string newInstructions = "Take after meal";
+
+    // Web Upload & Delete Modal Fields
+    private MedicineStockView? archivingItem;
+    private DateTime archiveFinishDate = DateTime.Today;
+    private string archiveNote = "";
+
+    protected override async Task OnInitializedAsync() => await LoadData();
+
+    private async Task LoadData() => items = await StockService.GetStockListAsync();
+
+    private string GetUnitHint() => newCategory switch
+    {
+        MedicineCategory.Pill => "pills",
+        MedicineCategory.Syrup => "cc",
+        _ => "apps"
+    };
+
+    private async Task SaveNewMedicine()
+    {
+        if (string.IsNullOrWhiteSpace(newName))
+        {
+            bannerMessage = "Please enter a medicine name.";
+            isWarningBanner = true;
+            return;
+        }
+
+        await StockService.AddMedicineWithTypeAsync(
+            newName, newCategory, newExpireDate, newStock, newDoseAmount,
+            newPrescribed, newLowThreshold, newDoctor, newInstructions);
+
+        newName = "";
+        showAddForm = false;
+        isWarningBanner = false;
+        bannerMessage = "Medicine added with inherited type & prescription link!";
+        await LoadData();
+    }
+
+    private async Task CheckReminderAndTakeDose(Guid medicineId)
+    {
+        var result = await StockService.TakeDoseAsync(medicineId);
+        isWarningBanner = result.LowStockTriggered;
+        bannerMessage = result.Message;
+        await LoadData();
+    }
+
+    private void OpenArchiveModal(MedicineStockView item)
+    {
+        archivingItem = item;
+        archiveFinishDate = DateTime.Today;
+        archiveNote = "";
+    }
+
+    private async Task ConfirmUploadAndDelete()
+    {
+        if (archivingItem == null) return;
+
+        // Pass your web server API URL here once deployed in Week 4 (e.g. "https://yourapi.com/api/archive")
+        bannerMessage = await StockService.UploadToWebAndDeleteFromMobileAsync(
+            archivingItem.Medicine.Id, archiveFinishDate, archiveNote, webServerUploadUrl: null);
+
+        isWarningBanner = false;
+        archivingItem = null;
+        await LoadData();
+    }
+}

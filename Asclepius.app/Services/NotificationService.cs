@@ -59,6 +59,31 @@ public class NotificationService
             return (false, $"Could not schedule notification: {ex.Message}");
         }
     }
+    public async Task SendLowStockAlertAsync(string medicineName, string remainingDisplay)
+    {
+        try
+        {
+            if (!await EnsurePermissionAsync()) return;
+
+            var request = new NotificationRequest
+            {
+                NotificationId = Math.Abs($"low_{medicineName}".GetHashCode()),
+                Title = "⚠️ Low Medicine Supply!",
+                Subtitle = medicineName,
+                Description = $"You are running low on {medicineName} ({remainingDisplay} left). Time to refill!",
+                Schedule = new NotificationRequestSchedule
+                {
+                    NotifyTime = DateTime.Now.AddSeconds(1)
+                }
+            };
+
+            await LocalNotificationCenter.Current.Show(request);
+        }
+        catch
+        {
+            // Ignore on unsupported desktop targets
+        }
+    }
 
     // 3. Schedule Next Pending DoseLogs (Respects iOS 64-Notification Limit!)
     public async Task RefreshUpcomingAlarmsAsync()
@@ -117,3 +142,4 @@ public class NotificationService
         }
     }
 }
+

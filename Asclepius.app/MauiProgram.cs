@@ -20,6 +20,7 @@ namespace Asclepius.app
             builder.Services.AddSingleton<MedReminder.Data.AppDatabase>();
             builder.Services.AddSingleton<Asclepius.App.Services.IAuthService, Asclepius.App.Services.LocalAuthService>();
             builder.Services.AddSingleton<Asclepius.App.Services.NotificationService>();
+            builder.Services.AddSingleton<Asclepius.App.Services.StockIntakeService>();
 #if DEBUG
             builder.Services.AddBlazorWebViewDeveloperTools();
     		builder.Logging.AddDebug();
