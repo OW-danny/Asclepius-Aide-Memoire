@@ -267,7 +267,7 @@ public class StockIntakeService
                 conn.Insert(log);
             }
 
-            
+
 
             isLow = currentLeft <= med.LowStockThreshold;
         });
@@ -341,5 +341,87 @@ public class StockIntakeService
         return uploadedLive
             ? $"Uploaded '{payload.MedicineName}' to the web server database and deleted it from this phone!"
             : $"Archived '{payload.MedicineName}' (ready for web server sync) and deleted it from this phone!";
+    }
+    // 5. RESTOCK / REFILL MEDICINE (Adds user-specified amount to Pill, Syrup, or Cream)
+    public async Task<string> RestockMedicineAsync(Guid medicineId, decimal addedAmount, decimal? newThreshold = null)
+    {
+        if (addedAmount <= 0)
+            return "Please enter an amount greater than 0.";
+
+        try
+        {
+            var db = await _database.GetAsync();
+            string medName = "";
+            string newStockText = "";
+
+            await db.RunInTransactionAsync(conn =>
+            {
+                var med = conn.Find<Medicine>(medicineId);
+                if (med == null) return;
+
+                medName = med.Name;
+                var baseType = conn.Find<MedicineType>(med.MedicineTypeId);
+                decimal updatedStock = med.StockQuantity;
+
+                if (baseType?.Category == MedicineCategory.Pill || med.Form == "Pill")
+                {
+                    var pill = conn.Find<Pill>(med.MedicineTypeId);
+                    if (pill != null)
+                    {
+                        pill.NumberOfIntakes += (int)Math.Round(addedAmount);
+                        pill.Touch();
+                        conn.Update(pill);
+                        updatedStock = pill.NumberOfIntakes;
+                        newStockText = pill.FormatStock(updatedStock);
+                    }
+                    else
+                    {
+                        med.StockQuantity += (int)Math.Round(addedAmount);
+                        updatedStock = med.StockQuantity;
+                        newStockText = $"{(int)updatedStock} pills";
+                    }
+                }
+                else if (baseType?.Category == MedicineCategory.Syrup || med.Form == "Syrup")
+                {
+                    var syrup = conn.Find<Syrup>(med.MedicineTypeId);
+                    if (syrup != null)
+                    {
+                        syrup.Cc += addedAmount;
+                        syrup.Touch();
+                        conn.Update(syrup);
+                        updatedStock = syrup.Cc;
+                        newStockText = syrup.FormatStock(updatedStock);
+                    }
+                    else
+                    {
+                        med.StockQuantity += addedAmount;
+                        updatedStock = med.StockQuantity;
+                        newStockText = $"{updatedStock:0.#} cc";
+                    }
+                }
+                else
+                {
+                    med.StockQuantity += addedAmount;
+                    updatedStock = med.StockQuantity;
+                    newStockText = $"{updatedStock:0.##} applications";
+                }
+
+                med.StockQuantity = updatedStock;
+                if (newThreshold.HasValue && newThreshold.Value >= 0)
+                    med.LowStockThreshold = newThreshold.Value;
+
+                med.Touch();
+                conn.Update(med);
+            });
+
+            if (string.IsNullOrEmpty(medName))
+                return "Medicine not found.";
+
+            return $"Added +{addedAmount:0.##} to {medName}! New stock: {newStockText}.";
+        }
+        catch (Exception ex)
+        {
+            return $"Restock error: {ex.Message}";
+        }
     }
 }

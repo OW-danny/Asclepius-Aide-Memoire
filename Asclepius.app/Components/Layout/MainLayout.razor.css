@@ -52,11 +52,30 @@ main {
     }
 
     .sidebar {
-        width: 250px;
+        width: 74px;
         height: 100vh;
         position: sticky;
         top: 0;
+        overflow: hidden;
+        transition: width 0.25s ease;
+        flex-shrink: 0;
     }
+
+        .sidebar:hover {
+            width: 240px;
+        }
+
+        .sidebar ::deep .nav-label,
+        .sidebar ::deep .brand-text {
+            opacity: 0;
+            white-space: nowrap;
+            transition: opacity 0.2s ease;
+        }
+
+        .sidebar:hover ::deep .nav-label,
+        .sidebar:hover ::deep .brand-text {
+            opacity: 1;
+        }
 
     .top-row {
         position: sticky;
@@ -64,11 +83,11 @@ main {
         z-index: 1;
     }
 
-    .top-row.auth ::deep a:first-child {
-        flex: 1;
-        text-align: right;
-        width: 0;
-    }
+        .top-row.auth ::deep a:first-child {
+            flex: 1;
+            text-align: right;
+            width: 0;
+        }
 
     .top-row, article {
         padding-left: 2rem !important;

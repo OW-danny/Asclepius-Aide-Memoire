@@ -8,7 +8,10 @@
 
     <main>
         <div class="top-row px-4">
-            <a href="https://learn.microsoft.com/aspnet/core/" target="_blank">About</a>
+            @if (AuthService.IsLoggedIn)
+            {
+                <span class="small text-muted fw-semibold">👤 @AuthService.CurrentUsername</span>
+            }
         </div>
 
         <article class="content px-4">
