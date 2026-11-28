@@ -8,6 +8,16 @@ public class DoseItemView
     public DoseLog Log { get; set; } = new();
     public Medicine? Medicine { get; set; }
 }
+public class ReminderManagerView
+{
+    public Guid MedicineId { get; set; }
+    public string MedicineName { get; set; } = "";
+    public string Dosage { get; set; } = "";
+    public int AlarmCount { get; set; }
+    public string TimesSummary { get; set; } = "";
+    public int DaysOfWeek { get; set; }
+    public bool IsEnabled { get; set; }
+}
 
 public class ReminderRuleView
 {
@@ -322,6 +332,126 @@ public class DoseSchedulerService
         log.IsDeleted = true;
         log.Touch();
         await db.UpdateAsync(log);
+    }
+
+    // Generate all N daily reminder times for a medicine (replaces old rules for that med)
+    public async Task GenerateDailyAlarmsAsync(Guid medicineId, List<TimeSpan> timesOfDay, int daysOfWeek = 127)
+    {
+        var db = await _database.GetAsync();
+        var med = await db.FindAsync<Medicine>(medicineId);
+        if (med == null) return;
+
+        // Soft-delete old rules & future un-taken logs for this medicine so it stays clean
+        var oldRules = await db.Table<Reminder>().Where(r => !r.IsDeleted && r.MedicineId == medicineId).ToListAsync();
+        foreach (var old in oldRules)
+        {
+            old.IsDeleted = true;
+            old.IsEnabled = false;
+            old.Touch();
+            await db.UpdateAsync(old);
+        }
+
+        var futureLogs = (await db.Table<DoseLog>().Where(d => !d.IsDeleted && d.MedicineId == medicineId).ToListAsync())
+            .Where(d => d.Status == DoseStatus.Pending || d.Status == DoseStatus.Snoozed);
+        foreach (var log in futureLogs)
+        {
+            log.IsDeleted = true;
+            log.Touch();
+            await db.UpdateAsync(log);
+        }
+
+        foreach (var time in timesOfDay.Distinct().OrderBy(t => t))
+        {
+            var rule = new Reminder
+            {
+                MedicineId = medicineId,
+                TimeOfDay = time,
+                DaysOfWeek = daysOfWeek,
+                IsEnabled = true
+            };
+            rule.Touch();
+            await db.InsertAsync(rule);
+        }
+
+        await ActivityLogger.LogAsync(db, ActivityAction.ReminderAdded, "Medicine", medicineId,
+            $"Generated {timesOfDay.Count} daily alarms for {med.Name}.");
+
+        await SyncPendingDosesAndAlarmsAsync();
+    }
+
+    // Groups all reminders for a medicine into ONE Alarm Manager card!
+    public async Task<List<ReminderManagerView>> GetReminderManagersAsync()
+    {
+        var db = await _database.GetAsync();
+        var meds = (await db.Table<Medicine>().Where(m => !m.IsDeleted).ToListAsync())
+            .ToDictionary(m => m.Id);
+        var rules = await db.Table<Reminder>().Where(r => !r.IsDeleted).ToListAsync();
+
+        return rules
+            .GroupBy(r => r.MedicineId)
+            .Select(g =>
+            {
+                meds.TryGetValue(g.Key, out var med);
+                var orderedTimes = g.OrderBy(r => r.TimeOfDay)
+                    .Select(r => DateTime.Today.Add(r.TimeOfDay).ToString("HH:mm"));
+                return new ReminderManagerView
+                {
+                    MedicineId = g.Key,
+                    MedicineName = med?.Name ?? "Deleted Medicine",
+                    Dosage = med?.Dosage ?? "",
+                    AlarmCount = g.Count(),
+                    TimesSummary = string.Join(", ", orderedTimes),
+                    DaysOfWeek = g.First().DaysOfWeek,
+                    IsEnabled = g.Any(r => r.IsEnabled)
+                };
+            })
+            .ToList();
+    }
+
+    public async Task ToggleMedicineRemindersAsync(Guid medicineId)
+    {
+        var db = await _database.GetAsync();
+        var rules = await db.Table<Reminder>().Where(r => !r.IsDeleted && r.MedicineId == medicineId).ToListAsync();
+        bool turnOn = !rules.Any(r => r.IsEnabled);
+
+        foreach (var r in rules)
+        {
+            r.IsEnabled = turnOn;
+            r.Touch();
+            await db.UpdateAsync(r);
+        }
+
+        await ActivityLogger.LogAsync(db, ActivityAction.ReminderChanged, "Medicine", medicineId,
+            $"Alarm manager {(turnOn ? "enabled" : "paused")} ({rules.Count} alarms).");
+
+        await SyncPendingDosesAndAlarmsAsync();
+    }
+
+    public async Task DeleteMedicineRemindersAsync(Guid medicineId)
+    {
+        var db = await _database.GetAsync();
+        var rules = await db.Table<Reminder>().Where(r => !r.IsDeleted && r.MedicineId == medicineId).ToListAsync();
+        foreach (var r in rules)
+        {
+            r.IsDeleted = true;
+            r.IsEnabled = false;
+            r.Touch();
+            await db.UpdateAsync(r);
+        }
+
+        var pending = (await db.Table<DoseLog>().Where(d => !d.IsDeleted && d.MedicineId == medicineId).ToListAsync())
+            .Where(d => d.Status == DoseStatus.Pending || d.Status == DoseStatus.Snoozed);
+        foreach (var p in pending)
+        {
+            p.IsDeleted = true;
+            p.Touch();
+            await db.UpdateAsync(p);
+        }
+
+        await ActivityLogger.LogAsync(db, ActivityAction.ReminderDeleted, "Medicine", medicineId,
+            $"Deleted alarm manager ({rules.Count} alarms).");
+
+        await SyncPendingDosesAndAlarmsAsync();
     }
 
     // 9. CLEAR ALL COMPLETED / SKIPPED LOGS AT ONCE

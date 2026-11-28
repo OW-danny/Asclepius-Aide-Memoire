@@ -3,12 +3,14 @@ using MedReminder.Data;
 
 namespace Asclepius.App.Services;
 
-// View model wrapper that combines Medicine + MedicineType subtype + Prescription for the UI
 public class MedicineStockView
 {
     public Medicine Medicine { get; set; } = new();
-    public MedicineType TypeInfo { get; set; } = new(); // Will hold Pill, Syrup, or Cream!
+    public MedicineType TypeInfo { get; set; } = new();
     public Prescription? Prescription { get; set; }
+
+    // Today's DoseLogs so the segmented green bar knows which parts are already Taken!
+    public List<DoseLog> TodayLogs { get; set; } = new();
 
     public decimal CurrentStock => TypeInfo switch
     {
@@ -22,7 +24,6 @@ public class MedicineStockView
     public bool IsExpired => TypeInfo.ExpireDate.Date < DateTime.Today;
 }
 
-// Payload containing ONLY what the web server archive requires
 public class WebArchiveUploadDto
 {
     public string MedicineName { get; set; } = "";
@@ -42,7 +43,6 @@ public class StockIntakeService
         _notifications = notifications;
     }
 
-    // 1. Load all active medicines with their MedicineType subtype (Pill/Syrup/Cream) and Prescription
     public async Task<List<MedicineStockView>> GetStockListAsync()
     {
         var db = await _database.GetAsync();
@@ -52,6 +52,13 @@ public class StockIntakeService
         var syrups = await db.Table<Syrup>().ToListAsync();
         var creams = await db.Table<Cream>().ToListAsync();
         var prescriptions = await db.Table<Prescription>().Where(p => !p.IsDeleted).ToListAsync();
+
+        var todayStartUtc = DateTime.Today.ToUniversalTime();
+        var tomorrowStartUtc = DateTime.Today.AddDays(1).ToUniversalTime();
+        var todayLogs = await db.Table<DoseLog>()
+            .Where(d => !d.IsDeleted && d.ScheduledAt >= todayStartUtc && d.ScheduledAt < tomorrowStartUtc)
+            .OrderBy(d => d.ScheduledAt)
+            .ToListAsync();
 
         var result = new List<MedicineStockView>();
 
@@ -74,30 +81,46 @@ public class StockIntakeService
             {
                 Medicine = med,
                 TypeInfo = resolvedType,
-                Prescription = rx
+                Prescription = rx,
+                TodayLogs = todayLogs.Where(l => l.MedicineId == med.Id).ToList()
             });
         }
 
         return result;
     }
 
-    // 2. Add a new Medicine + MedicineType subtype (Pill / Syrup / Cream) + Prescription info
     public async Task AddMedicineWithTypeAsync(
         string name,
+        string doseStrength,
         MedicineCategory category,
         DateTime expireDate,
         decimal initialStock,
-        decimal doseAmount,
-        decimal prescribedTotal,
+        int intakesPerDay,
+        decimal amountPerIntake,
+        int durationDays,
         decimal lowThreshold,
         string doctorName,
         string instructions)
     {
         var db = await _database.GetAsync();
+        int safeIntakes = Math.Max(1, intakesPerDay);
+        int safeDays = Math.Max(1, durationDays);
+        decimal safeAmount = Math.Max(0.5m, amountPerIntake);
+        decimal prescribedTotal = safeIntakes * safeDays * safeAmount;
+
+        string unit = category switch
+        {
+            MedicineCategory.Pill => "pills",
+            MedicineCategory.Syrup => "cc",
+            _ => "applications"
+        };
+
+        string dosageDisplay = string.IsNullOrWhiteSpace(doseStrength)
+            ? $"{safeAmount:0.#} {unit}"
+            : $"{doseStrength.Trim()} • {safeAmount:0.#} {unit}";
 
         await db.RunInTransactionAsync(conn =>
         {
-            // Create Prescription record
             var rx = new Prescription
             {
                 DoctorName = string.IsNullOrWhiteSpace(doctorName) ? "General Physician" : doctorName.Trim(),
@@ -107,7 +130,6 @@ public class StockIntakeService
             rx.Touch();
             conn.Insert(rx);
 
-            // Create the inherited MedicineType subtype!
             Guid typeId = Guid.NewGuid();
             var baseType = new MedicineType
             {
@@ -126,7 +148,7 @@ public class StockIntakeService
                     MId = typeId,
                     MedicineName = name.Trim(),
                     ExpireDate = expireDate,
-                    NumberOfIntakes = (int)initialStock
+                    NumberOfIntakes = (int)Math.Round(initialStock)
                 };
                 pill.Touch();
                 conn.Insert(pill);
@@ -154,26 +176,22 @@ public class StockIntakeService
                 cream.Touch();
                 conn.Insert(cream);
             }
-            string unit = category switch
-            {
-                MedicineCategory.Pill => "pills",
-                MedicineCategory.Syrup => "cc",
-                _ => "applications"
-            };
 
-            // Create Medicine linking both MedicineType FK and Prescription FK
             var med = new Medicine
             {
                 MedicineTypeId = typeId,
                 PrescriptionId = rx.Id,
                 Name = name.Trim(),
                 Form = category.ToString(),
-                Dosage = $"{doseAmount:0.#} {unit}",
+                Dosage = dosageDisplay,
                 Instructions = instructions,
                 StartDate = DateTime.Today,
+                EndDate = DateTime.Today.AddDays(safeDays),
                 StockQuantity = initialStock,
                 LowStockThreshold = lowThreshold,
-                DoseAmount = doseAmount,
+                DoseAmount = safeAmount,
+                IntakesPerDay = safeIntakes,
+                DurationDays = safeDays,
                 PrescribedTotal = prescribedTotal,
                 PrescribedRemaining = prescribedTotal
             };
@@ -182,8 +200,7 @@ public class StockIntakeService
         });
     }
 
-    // 3. Check Reminder / Take Dose -> Deduct Stock & Prescription Remaining atomically!
-    public async Task<(bool LowStockTriggered, string Message)> TakeDoseAsync(Guid medicineId)
+    public async Task<(bool LowStockTriggered, string Message)> TakeDoseAsync(Guid medicineId, Guid? specificDoseLogId = null)
     {
         var db = await _database.GetAsync();
         bool isLow = false;
@@ -197,11 +214,9 @@ public class StockIntakeService
 
             medName = med.Name;
             var baseType = conn.Find<MedicineType>(med.MedicineTypeId);
-
-            // Polymorphic deduction based on Medicine Category (Pill vs Syrup vs Cream)
             decimal currentLeft = med.StockQuantity;
 
-            if (baseType?.Category == MedicineCategory.Pill)
+            if (baseType?.Category == MedicineCategory.Pill || med.Form == "Pill")
             {
                 var pill = conn.Find<Pill>(med.MedicineTypeId);
                 if (pill != null)
@@ -213,7 +228,7 @@ public class StockIntakeService
                     remainingText = pill.FormatStock(currentLeft);
                 }
             }
-            else if (baseType?.Category == MedicineCategory.Syrup)
+            else if (baseType?.Category == MedicineCategory.Syrup || med.Form == "Syrup")
             {
                 var syrup = conn.Find<Syrup>(med.MedicineTypeId);
                 if (syrup != null)
@@ -232,27 +247,30 @@ public class StockIntakeService
                 remainingText = $"{currentLeft:0.##} applications";
             }
 
-            // Also reduce remaining prescription amount!
             med.StockQuantity = currentLeft;
             med.PrescribedRemaining = Math.Max(0, med.PrescribedRemaining - med.DoseAmount);
             med.Touch();
             conn.Update(med);
-            // Update an existing Pending/Snoozed reminder if one exists, otherwise log an extra intake
-            var pendingLog = conn.Table<DoseLog>()
-                .Where(d => !d.IsDeleted && d.MedicineId == med.Id &&
-                       (d.Status == DoseStatus.Pending || d.Status == DoseStatus.Snoozed))
-                .OrderBy(d => d.ScheduledAt)
-                .FirstOrDefault();
 
-            if (pendingLog != null)
+            // Update the clicked pending DoseLog or find next pending DoseLog, otherwise create an ad-hoc log
+            DoseLog? targetLog = specificDoseLogId.HasValue
+                ? conn.Find<DoseLog>(specificDoseLogId.Value)
+                : conn.Table<DoseLog>()
+                    .Where(d => !d.IsDeleted && d.MedicineId == med.Id)
+                    .ToList()
+                    .Where(d => d.Status == DoseStatus.Pending || d.Status == DoseStatus.Snoozed)
+                    .OrderBy(d => d.ScheduledAt)
+                    .FirstOrDefault();
+
+            if (targetLog != null && targetLog.Status != DoseStatus.Taken)
             {
-                pendingLog.Status = DoseStatus.Taken;
-                pendingLog.TakenAt = DateTime.UtcNow;
-                pendingLog.SnoozedUntil = null;
-                pendingLog.Touch();
-                conn.Update(pendingLog);
+                targetLog.Status = DoseStatus.Taken;
+                targetLog.TakenAt = DateTime.UtcNow;
+                targetLog.SnoozedUntil = null;
+                targetLog.Touch();
+                conn.Update(targetLog);
             }
-            else
+            else if (targetLog == null)
             {
                 var log = new DoseLog
                 {
@@ -267,11 +285,10 @@ public class StockIntakeService
                 conn.Insert(log);
             }
 
-
-
             isLow = currentLeft <= med.LowStockThreshold;
         });
 
+        await _notifications.RefreshUpcomingAlarmsAsync();
 
         if (isLow && !string.IsNullOrEmpty(medName))
         {
@@ -282,67 +299,6 @@ public class StockIntakeService
         return (false, $"Dose recorded for {medName}. Stock remaining: {remainingText}.");
     }
 
-    // 4. Upload ONLY (Medicine, Date of Use, Date Finished, Note) to Web DB & Delete from Mobile
-    public async Task<string> UploadToWebAndDeleteFromMobileAsync(
-        Guid medicineId,
-        DateTime finishDate,
-        string note,
-        string? webServerUploadUrl = null)
-    {
-        var db = await _database.GetAsync();
-        var med = await db.FindAsync<Medicine>(medicineId);
-        if (med == null) return "Medicine not found.";
-
-        var payload = new WebArchiveUploadDto
-        {
-            MedicineName = med.Name,
-            DateOfUse = med.StartDate,
-            DateFinished = finishDate,
-            Note = note.Trim()
-        };
-
-        // Try uploading to Web Server Database if URL is configured
-        bool uploadedLive = false;
-        if (!string.IsNullOrWhiteSpace(webServerUploadUrl))
-        {
-            try
-            {
-                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-                var response = await http.PostAsJsonAsync(webServerUploadUrl, payload);
-                uploadedLive = response.IsSuccessStatusCode;
-            }
-            catch
-            {
-                uploadedLive = false;
-            }
-        }
-
-        // Save in local archive outbox if server is offline, and DELETE active medicine from mobile!
-        await db.RunInTransactionAsync(conn =>
-        {
-            conn.Insert(new WebArchiveOutbox
-            {
-                MedicineName = payload.MedicineName,
-                DateOfUse = payload.DateOfUse,
-                DateFinished = payload.DateFinished,
-                Note = payload.Note,
-                IsUploadedToServer = uploadedLive
-            });
-
-            // Delete active medicine, reminders, and type stock from the mobile app
-            conn.Execute("DELETE FROM Reminder WHERE MedicineId = ?", med.Id);
-            conn.Delete<Pill>(med.MedicineTypeId);
-            conn.Delete<Syrup>(med.MedicineTypeId);
-            conn.Delete<Cream>(med.MedicineTypeId);
-            conn.Delete<MedicineType>(med.MedicineTypeId);
-            conn.Delete<Medicine>(med.Id);
-        });
-
-        return uploadedLive
-            ? $"Uploaded '{payload.MedicineName}' to the web server database and deleted it from this phone!"
-            : $"Archived '{payload.MedicineName}' (ready for web server sync) and deleted it from this phone!";
-    }
-    // 5. RESTOCK / REFILL MEDICINE (Adds user-specified amount to Pill, Syrup, or Cream)
     public async Task<string> RestockMedicineAsync(Guid medicineId, decimal addedAmount, decimal? newThreshold = null)
     {
         if (addedAmount <= 0)
@@ -423,5 +379,94 @@ public class StockIntakeService
         {
             return $"Restock error: {ex.Message}";
         }
+    }
+
+    public async Task<string> UploadToWebAndDeleteFromMobileAsync(
+        Guid medicineId,
+        DateTime finishDate,
+        string note,
+        string? webServerUploadUrl = null)
+    {
+        try
+        {
+            var db = await _database.GetAsync();
+            var med = await db.FindAsync<Medicine>(medicineId);
+            if (med == null) return "Medicine not found.";
+
+            var payload = new WebArchiveUploadDto
+            {
+                MedicineName = med.Name,
+                DateOfUse = med.StartDate,
+                DateFinished = finishDate,
+                Note = string.IsNullOrWhiteSpace(note) ? "Completed treatment." : note.Trim()
+            };
+
+            bool uploadedLive = false;
+            if (!string.IsNullOrWhiteSpace(webServerUploadUrl))
+            {
+                try
+                {
+                    using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+                    var response = await http.PostAsJsonAsync(webServerUploadUrl, payload);
+                    uploadedLive = response.IsSuccessStatusCode;
+                }
+                catch
+                {
+                    uploadedLive = false;
+                }
+            }
+
+            await db.RunInTransactionAsync(conn =>
+            {
+                conn.Insert(new WebArchiveOutbox
+                {
+                    MedicineName = payload.MedicineName,
+                    DateOfUse = payload.DateOfUse,
+                    DateFinished = payload.DateFinished,
+                    Note = payload.Note,
+                    IsUploadedToServer = uploadedLive
+                });
+
+                var reminders = conn.Table<Reminder>().Where(r => r.MedicineId == med.Id).ToList();
+                foreach (var r in reminders) conn.Delete(r);
+
+                var pendingLogs = conn.Table<DoseLog>()
+                    .Where(d => d.MedicineId == med.Id)
+                    .ToList()
+                    .Where(d => d.Status == DoseStatus.Pending || d.Status == DoseStatus.Snoozed);
+                foreach (var l in pendingLogs) conn.Delete(l);
+
+                conn.Delete<Pill>(med.MedicineTypeId);
+                conn.Delete<Syrup>(med.MedicineTypeId);
+                conn.Delete<Cream>(med.MedicineTypeId);
+                conn.Delete<MedicineType>(med.MedicineTypeId);
+                conn.Delete<Medicine>(med.Id);
+            });
+
+            await ActivityLogger.LogAsync(
+                db,
+                ActivityAction.MedicineDeleted,
+                "Medicine",
+                med.Id,
+                $"Archived '{payload.MedicineName}' for web and removed from mobile.");
+
+            await _notifications.RefreshUpcomingAlarmsAsync();
+
+            return uploadedLive
+                ? $"Uploaded '{payload.MedicineName}' to web server and deleted from phone!"
+                : $"Saved '{payload.MedicineName}' to Web Queue & deleted from phone!";
+        }
+        catch (Exception ex)
+        {
+            return $"Archive error: {ex.Message}";
+        }
+    }
+
+    public async Task<List<WebArchiveOutbox>> GetWebArchiveQueueAsync()
+    {
+        var db = await _database.GetAsync();
+        return await db.Table<WebArchiveOutbox>()
+            .OrderByDescending(w => w.DateFinished)
+            .ToListAsync();
     }
 }

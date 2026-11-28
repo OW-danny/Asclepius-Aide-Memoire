@@ -12,7 +12,7 @@
             <small class="text-muted">Schedule medicines & check off doses</small>
         </div>
         <button class="btn btn-primary btn-sm" @onclick="() => showAddForm = !showAddForm">
-            @(showAddForm ? "Close" : "+ Add Reminder")
+            @(showAddForm ? "Close" : "+ Set Reminder")
         </button>
     </div>
 
@@ -23,13 +23,11 @@
         </div>
     }
 
-    <!-- ADD MEDICINE TO REMINDER FORM -->
+    <!-- SET REMINDER GENERATOR (Matches Your Wireframe!) -->
     @if (showAddForm)
     {
         <div class="card shadow-sm border-0 mb-3 bg-light">
             <div class="card-body">
-                <h6 class="fw-bold mb-3">⏰ Add Medicine to Reminders</h6>
-
                 @if (availableMedicines.Count == 0)
                 {
                     <div class="alert alert-info small mb-0">
@@ -38,24 +36,61 @@
                 }
                 else
                 {
-                    <div class="mb-2">
-                        <label class="form-label small fw-semibold">Select Medicine</label>
-                        <select class="form-select form-select-sm" @bind="selectedMedicineId">
-                            <option value="">-- Choose a medicine --</option>
-                            @foreach (var med in availableMedicines)
-                            {
-                                <option value="@med.Medicine.Id">
-                                    @med.TypeInfo.MedicineName (@med.StockDisplay left)
-                                </option>
-                            }
-                        </select>
+                    <!-- Top Header: Set Reminder | Drug Name & Dose -->
+                    <div class="row g-2 align-items-center mb-3">
+                        <div class="col-5">
+                            <h6 class="fw-bold mb-0">⏰ Set Reminder</h6>
+                        </div>
+                        <div class="col-7">
+                            <select class="form-select form-select-sm fw-semibold" @bind="selectedMedicineId" @bind:after="OnMedicineChanged">
+                                <option value="">-- Choose Drug --</option>
+                                @foreach (var med in availableMedicines)
+                                {
+                                    <option value="@med.Medicine.Id">
+                                        @med.TypeInfo.MedicineName (@med.Medicine.Dosage)
+                                    </option>
+                                }
+                            </select>
+                        </div>
                     </div>
 
-                    <div class="mb-2">
-                        <label class="form-label small fw-semibold">Reminder Time</label>
-                        <input type="time" class="form-control form-control-sm" @bind="selectedTime" />
+                    <!-- Per day intake | Time Apart (e.g. 24/5) -->
+                    <div class="row g-2 mb-3">
+                        <div class="col-5">
+                            <label class="form-label small fw-semibold">Per day intake</label>
+                            <input type="number" min="1" max="12" class="form-control form-control-sm"
+                                   @bind="perDayIntake" @bind:after="OnIntakeCountChanged" />
+                        </div>
+                        <div class="col-7">
+                            <label class="form-label small fw-semibold">
+                                Time Apart (hrs) <span class="text-muted">(24/@perDayIntake = @(Math.Round(24.0 / Math.Max(1, perDayIntake), 1))h)</span>
+                            </label>
+                            <input type="number" step="0.5" min="0.5" max="24" class="form-control form-control-sm"
+                                   @bind="hoursApart" @bind:after="RecalculateFollowUpSlots" />
+                        </div>
                     </div>
 
+                    <!-- Dynamic 1st, 2nd, 3rd... Time Slots -->
+                    <div class="mb-3">
+                        <label class="form-label small fw-semibold">Daily Alarm Times (auto-filled from 1st, click any to edit)</label>
+                        @for (int i = 0; i < timeSlots.Count; i++)
+                        {
+                            int index = i;
+                            var slot = timeSlots[index];
+                            <div class="d-flex align-items-center gap-2 mb-2">
+                                <span class="badge bg-primary" style="min-width: 48px;">@GetOrdinal(index + 1)</span>
+                                <input type="time"
+                                       class="form-control form-control-sm"
+                                       value="@slot.Time.ToString("HH:mm")"
+                                       @onchange="e => OnSlotTimeEdited(index, e.Value?.ToString())" />
+                                <small class="text-muted text-nowrap" style="min-width: 90px;">
+                                    @(index == 0 ? "Set 1st time" : (slot.IsCustom ? "Edited" : "Auto"))
+                                </small>
+                            </div>
+                        }
+                    </div>
+
+                    <!-- Repeat Days -->
                     <div class="mb-3">
                         <label class="form-label small fw-semibold d-block">Repeat On</label>
                         <div class="d-flex flex-wrap gap-1">
@@ -71,16 +106,16 @@
                         </div>
                     </div>
 
-                    <button class="btn btn-success btn-sm w-100" @onclick="SaveReminder">
-                        Save & Schedule Alarm
+                    <button class="btn btn-success btn-sm w-100" @onclick="GenerateAlarms">
+                        Generate @timeSlots.Count Per-Day Alarms
                     </button>
                 }
             </div>
         </div>
     }
 
-    <!-- SECTION 1: DOSES NEEDING ACTION (Pending / Snoozed / Missed) -->
-    <h6 class="fw-bold text-uppercase text-muted small mt-3 mb-2">Due & Upcoming Doses</h6>
+    <!-- SECTION 1: N DIFFERENT ALARMS / DOSES NEEDING ACTION -->
+    <h6 class="fw-bold text-uppercase text-muted small mt-3 mb-2">Due & Upcoming Doses (@activeDoses.Count)</h6>
     @if (activeDoses.Count == 0)
     {
         <div class="card shadow-sm border-0 mb-3">
@@ -107,96 +142,87 @@
                                 }
                                 @if (item.Log.Status == DoseStatus.Snoozed && item.Log.SnoozedUntil.HasValue)
                                 {
-                                    <span class="text-warning fw-semibold">
-                                        • Until @item.Log.SnoozedUntil.Value.ToLocalTime().ToString("HH:mm")
-                                    </span>
+                                    <span class="text-warning fw-semibold"> • Until @item.Log.SnoozedUntil.Value.ToLocalTime().ToString("HH:mm")</span>
                                 }
                             </small>
                         </div>
-                        <span class="badge @GetStatusBadgeClass(item.Log.Status)">
-                            @item.Log.Status
-                        </span>
+                        <span class="badge @GetStatusBadgeClass(item.Log.Status)">@item.Log.Status</span>
                     </div>
 
                     <div class="d-flex gap-2 mt-2">
-                        <button class="btn btn-success btn-sm flex-fill" @onclick="() => HandleTake(item.Log.Id)">
-                            ✓ Taken
-                        </button>
-                        <button class="btn btn-warning btn-sm" @onclick="() => HandleSnooze(item.Log.Id)">
-                            💤 15m
-                        </button>
-                        <button class="btn btn-outline-secondary btn-sm" @onclick="() => HandleSkip(item.Log.Id)">
-                            ⏭️ Skip
-                        </button>
+                        <button class="btn btn-success btn-sm flex-fill" @onclick="() => HandleTake(item.Log.Id)">✓ Taken</button>
+                        <button class="btn btn-warning btn-sm" @onclick="() => HandleSnooze(item.Log.Id)">💤 15m</button>
+                        <button class="btn btn-outline-secondary btn-sm" @onclick="() => HandleSkip(item.Log.Id)">⏭️ Skip</button>
                     </div>
                 </div>
             </div>
         }
     }
 
-    <!-- COLLAPSIBLE COMPLETED / SKIPPED TODAY SECTION -->
-    @if (showCompleted)
+    <!-- COMPLETED TODAY -->
+    @if (completedDoses.Count > 0)
     {
-        <button class="btn btn-outline-danger btn-sm w-100 mb-2" @onclick="HandleClearCompleted">
-            🧹 Clear All Completed Logs (@completedDoses.Count)
+        <button class="btn btn-outline-secondary btn-sm w-100 mt-2 mb-2" @onclick="() => showCompleted = !showCompleted">
+            @(showCompleted ? "▲ Hide" : "▼ Show") Completed / Skipped Today (@completedDoses.Count)
         </button>
 
-        @foreach (var item in completedDoses)
+        @if (showCompleted)
         {
-            var localTime = item.Log.ScheduledAt.ToLocalTime();
-            <div class="card shadow-sm border-0 mb-2 opacity-75">
-                <div class="card-body py-2 px-3 d-flex justify-content-between align-items-center">
-                    <div>
-                        <strong class="d-block">@item.Log.MedicineName</strong>
-                        <small class="text-muted">
-                            Scheduled: @localTime.ToString("ddd HH:mm")
-                            @if (item.Log.TakenAt.HasValue)
-                            {
-                                <span> • Taken: @item.Log.TakenAt.Value.ToLocalTime().ToString("HH:mm")</span>
-                            }
-                            @if (!string.IsNullOrEmpty(item.Log.Dosage))
-                            {
-                                <span> • @item.Log.Dosage</span>
-                            }
-                        </small>
-                    </div>
-                    <div class="d-flex align-items-center gap-2">
-                        <span class="badge @GetStatusBadgeClass(item.Log.Status)">@item.Log.Status</span>
-                        <button class="btn btn-outline-danger btn-sm py-0 px-2"
-                                title="Delete log"
-                                @onclick="() => HandleDeleteLog(item.Log.Id)">
-                            🗑️
-                        </button>
+            <button class="btn btn-outline-danger btn-sm w-100 mb-2" @onclick="HandleClearCompleted">
+                🧹 Clear All Completed Logs (@completedDoses.Count)
+            </button>
+
+            @foreach (var item in completedDoses)
+            {
+                var localTime = item.Log.ScheduledAt.ToLocalTime();
+                <div class="card shadow-sm border-0 mb-2 opacity-75">
+                    <div class="card-body py-2 px-3 d-flex justify-content-between align-items-center">
+                        <div>
+                            <strong class="d-block">@item.Log.MedicineName</strong>
+                            <small class="text-muted">
+                                Scheduled: @localTime.ToString("ddd HH:mm")
+                                @if (item.Log.TakenAt.HasValue)
+                                {
+                                    <span> • Taken: @item.Log.TakenAt.Value.ToLocalTime().ToString("HH:mm")</span>
+                                }
+                            </small>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="badge @GetStatusBadgeClass(item.Log.Status)">@item.Log.Status</span>
+                            <button class="btn btn-outline-danger btn-sm py-0 px-2" @onclick="() => HandleDeleteLog(item.Log.Id)">🗑️</button>
+                        </div>
                     </div>
                 </div>
-            </div>
+            }
         }
     }
 
-    <!-- SECTION 2: SCHEDULED REMINDER RULES -->
-    <h6 class="fw-bold text-uppercase text-muted small mt-4 mb-2">Active Reminder Rules</h6>
-    @if (rules.Count == 0)
+    <!-- SECTION 2: ONE ALARM MANAGER PER MEDICINE -->
+    <h6 class="fw-bold text-uppercase text-muted small mt-4 mb-2">Alarm Managers (1 per Medicine)</h6>
+    @if (managers.Count == 0)
     {
-        <div class="text-muted small mb-3">No reminder rules set yet.</div>
+        <div class="text-muted small mb-3">No alarm managers configured yet.</div>
     }
     else
     {
-        @foreach (var r in rules)
+        @foreach (var mgr in managers)
         {
             <div class="card shadow-sm border-0 mb-2">
                 <div class="card-body py-2 px-3 d-flex justify-content-between align-items-center">
                     <div>
-                        <div class="fw-semibold">@r.MedicineName</div>
-                        <small class="text-muted">
-                            At @DateTime.Today.Add(r.Rule.TimeOfDay).ToString("HH:mm") • @FormatDays(r.Rule.DaysOfWeek)
-                        </small>
+                        <div class="fw-semibold">
+                            @mgr.MedicineName
+                            <span class="badge bg-info text-dark ms-1">@(mgr.AlarmCount)x/day</span>
+                        </div>
+                        <small class="text-muted d-block">Times: @mgr.TimesSummary</small>
+                        <small class="text-muted">@FormatDays(mgr.DaysOfWeek)</small>
                     </div>
                     <div class="d-flex gap-1">
-                        <button class="btn btn-sm @(r.Rule.IsEnabled ? "btn-outline-success" : "btn-outline-secondary")"
-                                @onclick="() => ToggleRule(r.Rule.Id)">
-                            @(r.Rule.IsEnabled ? "On" : "Paused")
+                        <button class="btn btn-sm @(mgr.IsEnabled ? "btn-outline-success" : "btn-outline-secondary")"
+                                @onclick="() => ToggleManager(mgr.MedicineId)">
+                            @(mgr.IsEnabled ? "On" : "Paused")
                         </button>
-                        <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteRule(r.Rule.Id)">
+                        <button class="btn btn-sm btn-outline-danger" @onclick="() => DeleteManager(mgr.MedicineId)">
                             🗑️
                         </button>
                     </div>
@@ -205,7 +231,6 @@
         }
     }
 
-    <!-- QUICK 5-SECOND TEST ALARM BUTTON -->
     <div class="mt-4 text-center">
         <button class="btn btn-outline-primary btn-sm" @onclick="TestAlarm">
             ⏰ Test 5-Second Phone Notification
@@ -217,9 +242,15 @@
     [SupplyParameterFromQuery]
     public string? MedicineId { get; set; }
 
+    private class AlarmSlot
+    {
+        public TimeOnly Time { get; set; }
+        public bool IsCustom { get; set; }
+    }
+
     private List<MedicineStockView> availableMedicines = new();
     private List<DoseItemView> doses = new();
-    private List<ReminderRuleView> rules = new();
+    private List<ReminderManagerView> managers = new();
 
     private List<DoseItemView> activeDoses => doses
         .Where(d => d.Log.Status == DoseStatus.Pending ||
@@ -234,9 +265,12 @@
 
     private bool showAddForm = false;
     private bool showCompleted = false;
+
     private string selectedMedicineId = "";
-    private TimeOnly selectedTime = new(8, 0);
-    private int selectedDaysBitmask = 127; // Default: Every day
+    private int perDayIntake = 3;
+    private double hoursApart = 8;
+    private List<AlarmSlot> timeSlots = new();
+    private int selectedDaysBitmask = 127;
 
     private string bannerMessage = "";
     private bool isWarning = false;
@@ -250,11 +284,15 @@
     {
         await LoadAll();
 
-        // If navigated here from StockPage's "Set Reminder" button, auto-open form & select medicine
         if (!string.IsNullOrEmpty(MedicineId) && Guid.TryParse(MedicineId, out _))
         {
             selectedMedicineId = MedicineId;
+            OnMedicineChanged();
             showAddForm = true;
+        }
+        else if (timeSlots.Count == 0)
+        {
+            BuildInitialSlots();
         }
     }
 
@@ -262,28 +300,104 @@
     {
         availableMedicines = await StockService.GetStockListAsync();
         doses = await Scheduler.GetUpcomingAndDueDosesAsync();
-        rules = await Scheduler.GetReminderRulesAsync();
+        managers = await Scheduler.GetReminderManagersAsync();
     }
+
+    private void OnMedicineChanged()
+    {
+        var match = availableMedicines.FirstOrDefault(m => m.Medicine.Id.ToString() == selectedMedicineId);
+        if (match != null)
+        {
+            perDayIntake = Math.Max(1, match.Medicine.IntakesPerDay);
+            hoursApart = Math.Round(24.0 / perDayIntake, 2);
+            BuildInitialSlots();
+        }
+    }
+
+    private void OnIntakeCountChanged()
+    {
+        perDayIntake = Math.Clamp(perDayIntake, 1, 12);
+        hoursApart = Math.Round(24.0 / perDayIntake, 2);
+        BuildInitialSlots();
+    }
+
+    private void BuildInitialSlots()
+    {
+        var firstTime = timeSlots.Count > 0 ? timeSlots[0].Time : new TimeOnly(8, 0);
+        timeSlots.Clear();
+        for (int i = 0; i < perDayIntake; i++)
+        {
+            timeSlots.Add(new AlarmSlot
+            {
+                Time = AddHoursWrapped(firstTime, i * hoursApart),
+                IsCustom = false
+            });
+        }
+    }
+
+    private void RecalculateFollowUpSlots()
+    {
+        if (timeSlots.Count == 0) return;
+        var firstTime = timeSlots[0].Time;
+        for (int i = 1; i < timeSlots.Count; i++)
+        {
+            if (!timeSlots[i].IsCustom)
+                timeSlots[i].Time = AddHoursWrapped(firstTime, i * hoursApart);
+        }
+    }
+
+    private void OnSlotTimeEdited(int index, string? value)
+    {
+        if (!TimeOnly.TryParse(value, out var parsed)) return;
+
+        timeSlots[index].Time = parsed;
+        if (index == 0)
+        {
+            // Changing 1st time automatically updates all non-custom follow-up times!
+            RecalculateFollowUpSlots();
+        }
+        else
+        {
+            timeSlots[index].IsCustom = true;
+        }
+    }
+
+    private static TimeOnly AddHoursWrapped(TimeOnly start, double addHours)
+    {
+        int totalMins = (int)Math.Round(start.ToTimeSpan().TotalMinutes + (addHours * 60));
+        totalMins = ((totalMins % 1440) + 1440) % 1440;
+        return TimeOnly.FromTimeSpan(TimeSpan.FromMinutes(totalMins));
+    }
+
+    private static string GetOrdinal(int n) => n switch
+    {
+        1 => "1st",
+        2 => "2nd",
+        3 => "3rd",
+        _ => $"{n}th"
+    };
 
     private void ToggleDay(int bit)
     {
         selectedDaysBitmask ^= bit;
-        if (selectedDaysBitmask == 0) selectedDaysBitmask = bit; // Keep at least 1 day selected
+        if (selectedDaysBitmask == 0) selectedDaysBitmask = bit;
     }
 
-    private async Task SaveReminder()
+    private async Task GenerateAlarms()
     {
         if (!Guid.TryParse(selectedMedicineId, out var medId))
         {
             isWarning = true;
-            bannerMessage = "Please choose a medicine from the dropdown.";
+            bannerMessage = "Please choose a drug first.";
             return;
         }
 
-        await Scheduler.AddReminderAsync(medId, selectedTime.ToTimeSpan(), selectedDaysBitmask);
+        var times = timeSlots.Select(s => s.Time.ToTimeSpan()).ToList();
+        await Scheduler.GenerateDailyAlarmsAsync(medId, times, selectedDaysBitmask);
+
         showAddForm = false;
         isWarning = false;
-        bannerMessage = $"Reminder scheduled for {selectedTime:HH:mm}!";
+        bannerMessage = $"Generated {times.Count} daily alarms under 1 alarm manager!";
         await LoadAll();
     }
 
@@ -311,15 +425,34 @@
         await LoadAll();
     }
 
-    private async Task ToggleRule(Guid ruleId)
+    private async Task HandleDeleteLog(Guid doseLogId)
     {
-        await Scheduler.ToggleReminderAsync(ruleId);
+        await Scheduler.DeleteDoseLogAsync(doseLogId);
+        isWarning = false;
+        bannerMessage = "Log removed.";
         await LoadAll();
     }
 
-    private async Task DeleteRule(Guid ruleId)
+    private async Task HandleClearCompleted()
     {
-        await Scheduler.DeleteReminderAsync(ruleId);
+        await Scheduler.ClearCompletedDosesAsync();
+        showCompleted = false;
+        isWarning = false;
+        bannerMessage = "Cleared all completed/skipped logs!";
+        await LoadAll();
+    }
+
+    private async Task ToggleManager(Guid medicineId)
+    {
+        await Scheduler.ToggleMedicineRemindersAsync(medicineId);
+        await LoadAll();
+    }
+
+    private async Task DeleteManager(Guid medicineId)
+    {
+        await Scheduler.DeleteMedicineRemindersAsync(medicineId);
+        isWarning = false;
+        bannerMessage = "Alarm manager and all its alarms deleted.";
         await LoadAll();
     }
 
@@ -338,22 +471,6 @@
         DoseStatus.Skipped => "bg-secondary",
         _ => "bg-primary"
     };
-    private async Task HandleDeleteLog(Guid doseLogId)
-    {
-        await Scheduler.DeleteDoseLogAsync(doseLogId);
-        isWarning = false;
-        bannerMessage = "Log removed.";
-        await LoadAll();
-    }
-
-    private async Task HandleClearCompleted()
-    {
-        await Scheduler.ClearCompletedDosesAsync();
-        showCompleted = false;
-        isWarning = false;
-        bannerMessage = "Cleared all completed/skipped logs!";
-        await LoadAll();
-    }
 
     private string FormatDays(int mask)
     {

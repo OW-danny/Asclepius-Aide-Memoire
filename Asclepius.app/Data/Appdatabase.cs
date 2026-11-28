@@ -135,7 +135,9 @@ public class Medicine : SyncEntity
     // Stock, Dose & Prescription Tracking
     public decimal StockQuantity { get; set; } = 0;                      // Fallback / Cream applications left
     public decimal LowStockThreshold { get; set; } = 5;                  // Triggers low-supply alert
-    public decimal DoseAmount { get; set; } = 1;                         // e.g. 1 pill or 5.0 cc per intake
+    public decimal DoseAmount { get; set; } = 1;
+    public int IntakesPerDay { get; set; } = 1;
+    public int DurationDays { get; set; } = 7;// e.g. 1 pill or 5.0 cc per intake
     public decimal PrescribedTotal { get; set; } = 0;                    // Total prescribed by doctor
     public decimal PrescribedRemaining { get; set; } = 0;                // Goes down on each intake!
 }
@@ -244,6 +246,8 @@ public class MedicineDto
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     [JsonPropertyName("form")] public string? Form { get; set; }
     [JsonPropertyName("dosage")] public string? Dosage { get; set; }
+    [JsonPropertyName("intakes_per_day")] public int IntakesPerDay { get; set; } = 1;
+    [JsonPropertyName("duration_days")] public int DurationDays { get; set; } = 7;
     [JsonPropertyName("instructions")] public string? Instructions { get; set; }
     [JsonPropertyName("notes")] public string? Notes { get; set; }
     [JsonPropertyName("start_date")] public string StartDate { get; set; } = "";
@@ -356,6 +360,8 @@ public static class SyncMapper
         Name = m.Name,
         Form = m.Form,
         Dosage = m.Dosage,
+        IntakesPerDay = m.IntakesPerDay,
+        DurationDays = m.DurationDays,  
         Instructions = m.Instructions,
         Notes = m.Notes,
         StartDate = FormatDate(m.StartDate),
@@ -373,6 +379,8 @@ public static class SyncMapper
         Name = d.Name,
         Form = d.Form,
         Dosage = d.Dosage,
+        IntakesPerDay = d.IntakesPerDay,
+        DurationDays = d.DurationDays,
         Instructions = d.Instructions,
         Notes = d.Notes,
         StartDate = ParseDate(d.StartDate),

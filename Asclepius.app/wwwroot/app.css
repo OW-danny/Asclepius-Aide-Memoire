@@ -169,3 +169,47 @@ html, body, .page, main {
     font-weight: 600 !important;
     letter-spacing: 0.2px;
 }
+/* =========================================================
+   10-SECOND AUTO-DISMISS BANNER + SHRINKING BLUE LINE
+   ========================================================= */
+.toast-alert {
+    position: relative;
+    overflow: hidden;
+    animation: alertFadeIn 0.25s ease-out;
+}
+
+.toast-progress-bar {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 4px;
+    width: 100%;
+    background-color: #0284c7; /* Crisp blue countdown bar! */
+    animation: shrinkLine 10s linear forwards;
+}
+
+.alert-warning .toast-progress-bar {
+    background-color: #d97706; /* Amber bar when it's a low-stock warning */
+}
+
+@keyframes shrinkLine {
+    from {
+        width: 100%;
+    }
+
+    to {
+        width: 0%;
+    }
+}
+
+@keyframes alertFadeIn {
+    from {
+        opacity: 0;
+        transform: translateY(-6px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
