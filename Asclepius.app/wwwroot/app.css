@@ -187,6 +187,19 @@ html, body, .page, main {
     background-color: #0284c7; /* Crisp blue countdown bar! */
     animation: shrinkLine 10s linear forwards;
 }
+.toast-progress-bar-5s {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 4px;
+    width: 100%;
+    background-color: #0284c7;
+    animation: shrinkLine 5s linear forwards;
+}
+
+.alert-warning .toast-progress-bar-5s {
+    background-color: #d97706;
+}
 
 .alert-warning .toast-progress-bar {
     background-color: #d97706; /* Amber bar when it's a low-stock warning */

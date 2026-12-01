@@ -1,6 +1,7 @@
 ﻿using MedReminder.Data;
 using SQLite;
 
+
 namespace Asclepius.App.Services;
 
 public class DoseItemView
@@ -130,6 +131,8 @@ public class DoseSchedulerService
 
                 var scheduledLocal = localDate.Add(rule.TimeOfDay);
                 var scheduledUtc = DateTime.SpecifyKind(scheduledLocal, DateTimeKind.Local).ToUniversalTime();
+                if (scheduledUtc < DateTime.UtcNow.AddMinutes(-1))
+                    continue;
 
                 bool alreadyExists = existingLogs.Any(l =>
                     l.ReminderId == rule.Id &&
@@ -155,8 +158,7 @@ public class DoseSchedulerService
 
         await _notifications.RefreshUpcomingAlarmsAsync();
     }
-
-    // 3. Get Today's & Upcoming Doses
+    // 3. Get TODAY'S doses (until 23:59) + ONLY 1 upcoming dose from TOMORROW (per medicine)
     public async Task<List<DoseItemView>> GetUpcomingAndDueDosesAsync()
     {
         await SyncPendingDosesAndAlarmsAsync();
@@ -166,14 +168,32 @@ public class DoseSchedulerService
             .ToDictionary(m => m.Id);
 
         var todayStartUtc = DateTime.Today.ToUniversalTime();
-        var windowEndUtc = DateTime.Today.AddDays(2).ToUniversalTime();
+        var tomorrowStartUtc = DateTime.Today.AddDays(1).ToUniversalTime();
+        var dayAfterTomorrowUtc = DateTime.Today.AddDays(2).ToUniversalTime();
 
-        var logs = await db.Table<DoseLog>()
-            .Where(d => !d.IsDeleted && d.ScheduledAt >= todayStartUtc && d.ScheduledAt <= windowEndUtc)
+        var windowLogs = await db.Table<DoseLog>()
+            .Where(d => !d.IsDeleted && d.ScheduledAt >= todayStartUtc && d.ScheduledAt < dayAfterTomorrowUtc)
             .OrderBy(d => d.ScheduledAt)
             .ToListAsync();
 
-        return logs.Select(l => new DoseItemView
+        // All doses for today (00:00 -> 23:59:59)
+        var todayDoses = windowLogs
+            .Where(d => d.ScheduledAt < tomorrowStartUtc)
+            .ToList();
+
+        // Only 1 earliest dose from tomorrow (per medicine)
+        var tomorrowFirst = windowLogs
+            .Where(d => d.ScheduledAt >= tomorrowStartUtc)
+            .GroupBy(d => d.MedicineId)
+            .Select(g => g.OrderBy(d => d.ScheduledAt).First())
+            .ToList();
+
+        var visibleLogs = todayDoses
+            .Concat(tomorrowFirst)
+            .OrderBy(d => d.ScheduledAt)
+            .ToList();
+
+        return visibleLogs.Select(l => new DoseItemView
         {
             Log = l,
             Medicine = meds.GetValueOrDefault(l.MedicineId)
@@ -351,8 +371,11 @@ public class DoseSchedulerService
             await db.UpdateAsync(old);
         }
 
+        var todayStartUtc = DateTime.Today.ToUniversalTime();
         var futureLogs = (await db.Table<DoseLog>().Where(d => !d.IsDeleted && d.MedicineId == medicineId).ToListAsync())
-            .Where(d => d.Status == DoseStatus.Pending || d.Status == DoseStatus.Snoozed);
+            .Where(d => d.Status == DoseStatus.Pending ||
+                        d.Status == DoseStatus.Snoozed ||
+                        (d.Status == DoseStatus.Missed && d.ScheduledAt >= todayStartUtc));
         foreach (var log in futureLogs)
         {
             log.IsDeleted = true;

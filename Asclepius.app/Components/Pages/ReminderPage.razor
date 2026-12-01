@@ -1,9 +1,11 @@
 ﻿@page "/reminders"
+@implements IDisposable
 @using MedReminder.Data
 @using Asclepius.App.Services
 @inject DoseSchedulerService Scheduler
 @inject StockIntakeService StockService
 @inject NotificationService NotificationService
+
 
 <div class="container py-3" style="max-width: 520px;">
     <div class="d-flex justify-content-between align-items-center mb-3">
@@ -18,10 +20,12 @@
 
     @if (!string.IsNullOrEmpty(bannerMessage))
     {
-        <div class="alert @(isWarning ? "alert-warning" : "alert-success") small">
+        <div @key="bannerVersion" class="alert @(isWarning ? "alert-warning" : "alert-success") small toast-alert">
             @bannerMessage
+            <div class="toast-progress-bar-5s"></div>
         </div>
     }
+    
 
     <!-- SET REMINDER GENERATOR (Matches Your Wireframe!) -->
     @if (showAddForm)
@@ -274,6 +278,42 @@
 
     private string bannerMessage = "";
     private bool isWarning = false;
+    private int bannerVersion = 0;
+    private CancellationTokenSource? _bannerCts;
+
+    private void ShowBanner(string message, bool warning = false)
+    {
+        _bannerCts?.Cancel();
+        _bannerCts?.Dispose();
+        _bannerCts = new CancellationTokenSource();
+        var token = _bannerCts.Token;
+
+        bannerMessage = message;
+        isWarning = warning;
+        bannerVersion++;
+
+        _ = AutoHideBannerAsync(token);
+    }
+
+    private async Task AutoHideBannerAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5), token);
+            await InvokeAsync(() =>
+            {
+                bannerMessage = "";
+                StateHasChanged();
+            });
+        }
+        catch (TaskCanceledException) { }
+    }
+
+    public void Dispose()
+    {
+        _bannerCts?.Cancel();
+        _bannerCts?.Dispose();
+    }
 
     private readonly (string Label, int Bit)[] weekDays = new[]
     {
@@ -388,7 +428,8 @@
         if (!Guid.TryParse(selectedMedicineId, out var medId))
         {
             isWarning = true;
-            bannerMessage = "Please choose a drug first.";
+            ShowBanner("Please choose a drug first.", warning: true);
+
             return;
         }
 
@@ -397,7 +438,7 @@
 
         showAddForm = false;
         isWarning = false;
-        bannerMessage = $"Generated {times.Count} daily alarms under 1 alarm manager!";
+        ShowBanner($"Generated {times.Count} daily alarms under 1 alarm manager!");
         await LoadAll();
     }
 
@@ -405,7 +446,7 @@
     {
         var res = await Scheduler.MarkDoseTakenAsync(doseLogId);
         isWarning = res.LowStock;
-        bannerMessage = res.Message;
+        ShowBanner(res.Message, warning: res.LowStock); 
         await LoadAll();
     }
 
@@ -413,7 +454,7 @@
     {
         await Scheduler.SnoozeDoseAsync(doseLogId, 15);
         isWarning = false;
-        bannerMessage = "Snoozed for 15 minutes! Alarm rescheduled.";
+        ShowBanner("Snoozed for 15 minutes! Alarm rescheduled.");
         await LoadAll();
     }
 
@@ -421,7 +462,7 @@
     {
         await Scheduler.SkipDoseAsync(doseLogId);
         isWarning = false;
-        bannerMessage = "Dose marked as Skipped.";
+        ShowBanner("Dose marked as Skipped.");
         await LoadAll();
     }
 
@@ -429,7 +470,7 @@
     {
         await Scheduler.DeleteDoseLogAsync(doseLogId);
         isWarning = false;
-        bannerMessage = "Log removed.";
+        ShowBanner("Log removed.");
         await LoadAll();
     }
 
@@ -438,7 +479,7 @@
         await Scheduler.ClearCompletedDosesAsync();
         showCompleted = false;
         isWarning = false;
-        bannerMessage = "Cleared all completed/skipped logs!";
+        ShowBanner("Cleared all completed/skipped logs!"); 
         await LoadAll();
     }
 
@@ -452,7 +493,7 @@
     {
         await Scheduler.DeleteMedicineRemindersAsync(medicineId);
         isWarning = false;
-        bannerMessage = "Alarm manager and all its alarms deleted.";
+        ShowBanner("Alarm manager and all its alarms deleted.");
         await LoadAll();
     }
 
@@ -460,7 +501,7 @@
     {
         var res = await NotificationService.SendTestAlarmAsync();
         isWarning = !res.Ok;
-        bannerMessage = res.Message;
+        ShowBanner(res.Message, warning: !res.Ok);
     }
 
     private string GetStatusBadgeClass(DoseStatus status) => status switch

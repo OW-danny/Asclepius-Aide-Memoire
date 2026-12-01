@@ -12,7 +12,8 @@
 
 <input type="checkbox" title="Navigation menu" class="navbar-toggler" />
 
-<div class="nav-scrollable" onclick="document.querySelector('.navbar-toggler').click()">
+<div class="nav-scrollable" onclick="const t = document.querySelector('.navbar-toggler'); if (t instanceof HTMLElement) t.click();">
+
     <nav class="flex-column">
 
         <!-- Home / Auth -->
