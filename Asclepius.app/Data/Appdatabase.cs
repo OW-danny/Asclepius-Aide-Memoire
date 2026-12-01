@@ -138,6 +138,7 @@ public class Medicine : SyncEntity
     public decimal DoseAmount { get; set; } = 1;
     public int IntakesPerDay { get; set; } = 1;
     public int DurationDays { get; set; } = 7;// e.g. 1 pill or 5.0 cc per intake
+    public DateTime? LastResetAt { get; set; }
     public decimal PrescribedTotal { get; set; } = 0;                    // Total prescribed by doctor
     public decimal PrescribedRemaining { get; set; } = 0;                // Goes down on each intake!
 }

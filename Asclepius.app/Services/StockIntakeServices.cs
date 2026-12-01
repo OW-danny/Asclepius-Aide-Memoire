@@ -11,6 +11,7 @@ public class MedicineStockView
 
     // Today's DoseLogs so the segmented green bar knows which parts are already Taken!
     public List<DoseLog> TodayLogs { get; set; } = new();
+    public int TakenTodayCount { get; set; }
 
     public decimal CurrentStock => TypeInfo switch
     {
@@ -59,6 +60,7 @@ public class StockIntakeService
             .Where(d => !d.IsDeleted && d.ScheduledAt >= todayStartUtc && d.ScheduledAt < tomorrowStartUtc)
             .OrderBy(d => d.ScheduledAt)
             .ToListAsync();
+     
 
         var result = new List<MedicineStockView>();
 
@@ -76,13 +78,24 @@ public class StockIntakeService
             var rx = med.PrescriptionId.HasValue
                 ? prescriptions.FirstOrDefault(p => p.Id == med.PrescriptionId.Value)
                 : null;
+            var medLogsToday = todayLogs.Where(l => l.MedicineId == med.Id).ToList();
+
+            DateTime midnightUtc = DateTime.Today.ToUniversalTime();
+            DateTime resetFloorUtc = med.LastResetAt.HasValue && med.LastResetAt.Value > midnightUtc
+                ? DateTime.SpecifyKind(med.LastResetAt.Value, DateTimeKind.Utc)
+                : midnightUtc;
+
+            int takenSinceReset = medLogsToday.Count(l =>
+                l.Status == DoseStatus.Taken &&
+                (l.TakenAt ?? l.ScheduledAt) > resetFloorUtc);
 
             result.Add(new MedicineStockView
             {
                 Medicine = med,
                 TypeInfo = resolvedType,
                 Prescription = rx,
-                TodayLogs = todayLogs.Where(l => l.MedicineId == med.Id).ToList()
+                TodayLogs = medLogsToday,
+                TakenTodayCount = takenSinceReset
             });
         }
 
@@ -468,5 +481,25 @@ public class StockIntakeService
         return await db.Table<WebArchiveOutbox>()
             .OrderByDescending(w => w.DateFinished)
             .ToListAsync();
+    }
+    // 7. MANUAL RESET FOR TODAY (Resets green buttons back to 0/N without deleting history or stock!)
+    public async Task<string> ResetTodayIntakesAsync(Guid medicineId)
+    {
+        try
+        {
+            var db = await _database.GetAsync();
+            var med = await db.FindAsync<Medicine>(medicineId);
+            if (med == null) return "Medicine not found.";
+
+            med.LastResetAt = DateTime.UtcNow;
+            med.Touch();
+            await db.UpdateAsync(med);
+
+            return $"Reset daily intake buttons for {med.Name}!";
+        }
+        catch (Exception ex)
+        {
+            return $"Reset error: {ex.Message}";
+        }
     }
 }

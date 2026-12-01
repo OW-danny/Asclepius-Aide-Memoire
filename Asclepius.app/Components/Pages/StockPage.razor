@@ -4,6 +4,7 @@
 @using Asclepius.App.Services
 @inject StockIntakeService StockService
 @inject NavigationManager NavManager
+@inject DoseSchedulerService Scheduler
 
 <div class="container py-3" style="max-width: 520px;">
     <div class="d-flex justify-content-between align-items-center mb-3">
@@ -116,7 +117,7 @@
         @foreach (var item in items)
         {
             int slotsCount = Math.Max(1, item.Medicine.IntakesPerDay);
-            int takenToday = item.TodayLogs.Count(l => l.Status == DoseStatus.Taken);
+            int takenToday = item.TakenTodayCount;
             var pendingToday = item.TodayLogs
                 .Where(l => l.Status == DoseStatus.Pending || l.Status == DoseStatus.Snoozed)
                 .OrderBy(l => l.ScheduledAt)
@@ -191,34 +192,20 @@
                         </div>
                     </div>
 
-                    <!-- SEGMENTED GREEN TAKE-DOSE BAR (1 Column per Daily Intake!) -->
-                    <div class="small fw-semibold text-muted mb-1">
-                        Today's Intakes (@Math.Min(takenToday, slotsCount) / @slotsCount taken):
+                    <!-- SEGMENTED GREEN TAKE-DOSE BAR + MANUAL RESET BUTTON -->
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="small fw-semibold text-muted">
+                            Today's Intakes (@Math.Min(takenToday, slotsCount) / @slotsCount taken):
+                        </span>
+                        <button type="button"
+                                disabled="@(takenToday == 0)"
+                                class="btn btn-sm py-0 px-2 @(takenToday > 0 ? "btn-outline-success" : "btn-outline-secondary")"
+                                style="font-size: 12px;"
+                                @onclick="() => HandleResetToday(item.Medicine.Id)">
+                            ↺ Reset
+                        </button>
                     </div>
-                    <div class="d-flex gap-1 mb-2">
-                        @for (int i = 0; i < slotsCount; i++)
-                        {
-                            bool isSlotTaken = i < takenToday;
-                            int pendingIdx = i - takenToday;
-                            Guid? matchedPendingLogId = (pendingIdx >= 0 && pendingIdx < pendingToday.Count)
-                                ? pendingToday[pendingIdx].Id
-                                : null;
 
-                            string slotLabel = isSlotTaken
-                                ? $"✓ #{i + 1}"
-                                : (matchedPendingLogId.HasValue
-                                    ? pendingToday[pendingIdx].ScheduledAt.ToLocalTime().ToString("HH:mm")
-                                    : $"Dose {i + 1}");
-
-                            <button type="button"
-                                    disabled="@isSlotTaken"
-                                    class="btn btn-sm flex-fill @(isSlotTaken ? "btn-secondary opacity-50" : "btn-success")"
-                                    style="font-size: 12px; padding: 8px 4px;"
-                                    @onclick="() => CheckReminderAndTakeDose(item.Medicine.Id, matchedPendingLogId)">
-                                @slotLabel
-                            </button>
-                        }
-                    </div>
 
                     <!-- Secondary Actions: Set Reminder & Finish/Delete -->
                     <div class="d-flex gap-2">
@@ -316,8 +303,30 @@
     private Guid? archivingMedId;
     private DateTime archiveFinishDate = DateTime.Today;
     private string archiveNote = "";
+    private DateTime _trackedDay = DateTime.Today;
+    private System.Threading.Timer? _dayWatchTimer;
+    protected override async Task OnInitializedAsync()
+    {
+        _trackedDay = DateTime.Today;
+        await Scheduler.SyncPendingDosesAndAlarmsAsync();
+        await LoadData();
 
-    protected override async Task OnInitializedAsync() => await LoadData();
+        // Automatically checks every 30s if the date rolled over to a new day!
+        _dayWatchTimer = new System.Threading.Timer(async _ =>
+        {
+            if (DateTime.Today != _trackedDay)
+            {
+                _trackedDay = DateTime.Today;
+                await InvokeAsync(async () =>
+                {
+                    await Scheduler.SyncPendingDosesAndAlarmsAsync();
+                    await LoadData();
+                    ShowBanner($"🌅 New day ({_trackedDay:ddd, MMM d})! Daily intake buttons have been reset.");
+                    StateHasChanged();
+                });
+            }
+        }, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+    }
 
     private async Task LoadData()
     {
@@ -369,6 +378,7 @@
     {
         _bannerCts?.Cancel();
         _bannerCts?.Dispose();
+        _dayWatchTimer?.Dispose();
     }
 
     private async Task SaveNewMedicine()
@@ -394,6 +404,12 @@
     {
         var result = await StockService.TakeDoseAsync(medicineId, doseLogId);
         ShowBanner(result.Message, warning: result.LowStockTriggered);
+        await LoadData();
+    }
+    private async Task HandleResetToday(Guid medicineId)
+    {
+        var msg = await StockService.ResetTodayIntakesAsync(medicineId);
+        ShowBanner(msg);
         await LoadData();
     }
 
