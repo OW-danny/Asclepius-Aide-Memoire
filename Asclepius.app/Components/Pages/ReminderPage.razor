@@ -212,7 +212,8 @@
         {
             <div class="card shadow-sm border-primary mb-3" style="border-width: 1.5px !important;">
                 <div class="card-body">
-                    <div class="d-flex justify-content-between align-items-center mb-3">
+                    <!-- Header: Reminder #{Drug name} + Days Badge with Edit Days button -->
+                    <div class="d-flex justify-content-between align-items-center mb-2">
                         <h6 class="fw-bold text-primary mb-0">
                             Reminder #@mgr.MedicineName
                             @if (!string.IsNullOrEmpty(mgr.Dosage))
@@ -220,12 +221,42 @@
                                 <small class="text-muted fw-normal">(@mgr.Dosage)</small>
                             }
                         </h6>
-                        <span class="badge @(mgr.IsEnabled ? "bg-success" : "bg-secondary")">
-                            @(mgr.IsEnabled ? "Active" : "Paused") • @FormatDays(mgr.DaysOfWeek)
-                        </span>
+                        <div class="d-flex align-items-center gap-1">
+                            <span class="badge @(mgr.IsEnabled ? "bg-success" : "bg-secondary")">
+                                @(mgr.IsEnabled ? "Active" : "Paused") • @FormatDays(mgr.DaysOfWeek)
+                            </span>
+                            <button type="button"
+                                    class="btn btn-link btn-sm p-0 text-decoration-none"
+                                    title="Edit days"
+                                    @onclick="() => StartEditDays(mgr)">
+                                ✏️
+                            </button>
+                        </div>
                     </div>
+                    <!-- INLINE EDIT DAYS PANEL -->
+                    @if (editingDaysMedId == mgr.MedicineId)
+                    {
+                        <div class="p-2 mb-3 rounded border bg-light small">
+                            <div class="fw-semibold mb-1">Edit Repeat Days:</div>
+                            <div class="d-flex flex-wrap gap-1 mb-2">
+                                @foreach (var day in weekDays)
+                                {
+                                    bool isChecked = (editingDaysMask & day.Bit) != 0;
+                                    <button type="button"
+                                            class="btn btn-sm @(isChecked ? "btn-primary" : "btn-outline-secondary")"
+                                            @onclick="() => ToggleEditDay(day.Bit)">
+                                        @day.Label
+                                    </button>
+                                }
+                            </div>
+                            <div class="d-flex gap-1">
+                                <button type="button" class="btn btn-success btn-sm py-0 px-2" @onclick="() => SaveEditedDays(mgr.MedicineId)">✓ Save Days</button>
+                                <button type="button" class="btn btn-secondary btn-sm py-0 px-2" @onclick="() => editingDaysMedId = null">Cancel</button>
+                            </div>
+                        </div>
+                    }
 
-                    <!-- TOP ROW: List of intake | Pause Circle | Delete -->
+                    <!-- TOP ROW: List of intake + Snooze editor | Pause Circle | Delete -->
                     <div class="d-flex align-items-center gap-2 mb-3">
                         <div class="flex-fill p-2 rounded border bg-light small">
                             <div class="fw-semibold text-warning-emphasis mb-1" style="font-size: 12px;">
@@ -261,6 +292,37 @@
                                         </button>
                                     </div>
                                 }
+                            }
+                            <!-- SNOOZE TIME SETTING FOR THIS MEDICINE (Default: 15 min) -->
+                            @if (editingSnoozeMedId == mgr.MedicineId)
+                            {
+                                <div class="d-flex align-items-center gap-1 pt-2">
+                                    <span>💤</span>
+                                    <input type="number" min="1" max="240" class="form-control form-control-sm py-0 px-1"
+                                           style="max-width: 60px; font-size: 12px;"
+                                           @bind="editingSnoozeMinutes" />
+                                    <span class="text-muted">min</span>
+                                    <button type="button" class="btn btn-success btn-sm py-0 px-1"
+                                            @onclick="() => SaveEditedSnooze(mgr.MedicineId)">
+                                        ✓
+                                    </button>
+                                    <button type="button" class="btn btn-secondary btn-sm py-0 px-1"
+                                            @onclick="() => editingSnoozeMedId = null">
+                                        ✕
+                                    </button>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="d-flex justify-content-between align-items-center pt-2">
+                                    <span class="text-muted">💤 Snooze: <strong>@mgr.SnoozeMinutes min</strong></span>
+                                    <button type="button"
+                                            class="btn btn-link btn-sm p-0 text-decoration-none"
+                                            title="Edit snooze minutes"
+                                            @onclick="() => StartEditSnooze(mgr)">
+                                        ✏️
+                                    </button>
+                                </div>
                             }
                         </div>
 
@@ -520,6 +582,50 @@
         ShowBanner($"Reminder time updated to {editingRuleTime:HH:mm}!");
         await LoadAll();
     }
+    private Guid? editingSnoozeMedId;
+    private int editingSnoozeMinutes = 15;
+
+    private Guid? editingDaysMedId;
+    private int editingDaysMask = 127;
+
+    private void StartEditSnooze(ReminderManagerView mgr)
+    {
+        editingSnoozeMedId = mgr.MedicineId;
+        editingSnoozeMinutes = mgr.SnoozeMinutes;
+    }
+
+    private async Task SaveEditedSnooze(Guid medicineId)
+    {
+        await Scheduler.UpdateMedicineSnoozeMinutesAsync(medicineId, editingSnoozeMinutes);
+        editingSnoozeMedId = null;
+        ShowBanner($"Snooze time set to {Math.Clamp(editingSnoozeMinutes, 1, 240)} min!");
+        await LoadAll();
+    }
+
+    private void StartEditDays(ReminderManagerView mgr)
+    {
+        if (editingDaysMedId == mgr.MedicineId)
+        {
+            editingDaysMedId = null;
+            return;
+        }
+        editingDaysMedId = mgr.MedicineId;
+        editingDaysMask = mgr.DaysOfWeek;
+    }
+
+    private void ToggleEditDay(int bit)
+    {
+        editingDaysMask ^= bit;
+        if (editingDaysMask == 0) editingDaysMask = bit;
+    }
+
+    private async Task SaveEditedDays(Guid medicineId)
+    {
+        await Scheduler.UpdateMedicineDaysAsync(medicineId, editingDaysMask);
+        editingDaysMedId = null;
+        ShowBanner($"Repeat days updated to {FormatDays(editingDaysMask)}!");
+        await LoadAll();
+    }
 
     private async Task HandleManagerSlotTake(Guid medicineId, Guid? doseLogId)
     {
@@ -537,8 +643,9 @@
 
     private async Task HandleSnooze(Guid doseLogId)
     {
-        await Scheduler.SnoozeDoseAsync(doseLogId, 15);
-        ShowBanner("Snoozed for 15 minutes! Alarm rescheduled.");
+        var res = await Scheduler.SnoozeDoseAsync(doseLogId);
+        if (res.SnoozeUntilUtc.HasValue)
+            ShowBanner($"Snoozed {res.Minutes}m until {res.SnoozeUntilUtc.Value.ToLocalTime():HH:mm}!");
         await LoadAll();
     }
 

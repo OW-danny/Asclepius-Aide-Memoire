@@ -139,6 +139,7 @@ public class Medicine : SyncEntity
     public int IntakesPerDay { get; set; } = 1;
     public int DurationDays { get; set; } = 7;// e.g. 1 pill or 5.0 cc per intake
     public DateTime? LastResetAt { get; set; }
+    public int SnoozeMinutes { get; set; } = 15;
     public decimal PrescribedTotal { get; set; } = 0;                    // Total prescribed by doctor
     public decimal PrescribedRemaining { get; set; } = 0;                // Goes down on each intake!
 }
@@ -259,6 +260,7 @@ public class MedicineDto
     [JsonPropertyName("dose_quantity")] public int DoseQuantity { get; set; }
     [JsonPropertyName("is_deleted")] public bool IsDeleted { get; set; }
     [JsonPropertyName("updated_at")] public DateTime UpdatedAt { get; set; }
+    [JsonPropertyName("snooze_minutes")] public int SnoozeMinutes { get; set; } = 15;
 }
 
 public class ReminderDto
@@ -368,9 +370,11 @@ public static class SyncMapper
         StartDate = FormatDate(m.StartDate),
         EndDate = m.EndDate.HasValue ? FormatDate(m.EndDate.Value) : null,
         IsActive = m.IsActive,
- 
+        SnoozeMinutes = m.SnoozeMinutes > 0 ? m.SnoozeMinutes : 15,
+
         IsDeleted = m.IsDeleted,
         UpdatedAt = ToUtc(m.UpdatedAt)
+
     };
 
     public static Medicine ToEntity(this MedicineDto d) => new()
@@ -389,7 +393,9 @@ public static class SyncMapper
         IsActive = d.IsActive,
         StockQuantity = d.StockQuantity,
         LowStockThreshold = d.LowStockThreshold,
-       
+        SnoozeMinutes = d.SnoozeMinutes > 0 ? d.SnoozeMinutes : 15 ,
+
+
         IsDeleted = d.IsDeleted,
         UpdatedAt = ToUtc(d.UpdatedAt),
         IsDirty = false

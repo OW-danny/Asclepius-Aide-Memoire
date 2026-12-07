@@ -7,6 +7,7 @@ public class DoseItemView
 {
     public DoseLog Log { get; set; } = new();
     public Medicine? Medicine { get; set; }
+    public int SnoozeMinutes => (Medicine != null && Medicine.SnoozeMinutes > 0) ? Medicine.SnoozeMinutes : 15;
 }
 
 public class ReminderRuleView
@@ -40,6 +41,7 @@ public class ReminderManagerView
     public string TimesSummary { get; set; } = "";
     public int DaysOfWeek { get; set; }
     public bool IsEnabled { get; set; }
+    public int SnoozeMinutes { get; set; } = 15;
     public List<ManagerRuleItem> Rules { get; set; } = new();
     public List<ManagerIntakeSlot> TodaySlots { get; set; } = new();
 }
@@ -155,7 +157,7 @@ public class DoseSchedulerService
         await SyncPendingDosesAndAlarmsAsync();
     }
 
-    // 3. Flip overdue Pending doses to Missed, generate future Pending DoseLogs (skipping already-passed times today)
+    // 3. Flip overdue Pending doses to Missed, generate future Pending DoseLogs
     public async Task SyncPendingDosesAndAlarmsAsync()
     {
         var db = await _database.GetAsync();
@@ -196,7 +198,6 @@ public class DoseSchedulerService
                 var scheduledLocal = localDate.Add(rule.TimeOfDay);
                 var scheduledUtc = DateTime.SpecifyKind(scheduledLocal, DateTimeKind.Local).ToUniversalTime();
 
-                // Do not generate new DoseLogs for times that already passed today
                 if (scheduledUtc < DateTime.UtcNow.AddMinutes(-1))
                     continue;
 
@@ -224,6 +225,7 @@ public class DoseSchedulerService
 
         await _notifications.RefreshUpcomingAlarmsAsync();
     }
+
     // 4. Get TODAY'S doses (until 23:59) + ONLY 1 upcoming dose from TOMORROW (per medicine)
     public async Task<List<DoseItemView>> GetUpcomingAndDueDosesAsync()
     {
@@ -245,9 +247,11 @@ public class DoseSchedulerService
             .Where(d => !d.IsDeleted && d.ScheduledAt >= todayStartUtc && d.ScheduledAt < dayAfterTomorrowUtc)
             .OrderBy(d => d.ScheduledAt)
             .ToListAsync();
+
         var todayDoses = windowLogs
             .Where(d => d.ScheduledAt < tomorrowStartUtc)
             .ToList();
+
         var tomorrowFirst = windowLogs
             .Where(d => d.ScheduledAt >= tomorrowStartUtc)
             .GroupBy(d => d.MedicineId)
@@ -270,8 +274,6 @@ public class DoseSchedulerService
             Medicine = meds.GetValueOrDefault(l.MedicineId)
         }).ToList();
     }
-
-
 
     // 5. Groups all reminders for a medicine into ONE interactive Reminder Manager card
     public async Task<List<ReminderManagerView>> GetReminderManagersAsync()
@@ -338,6 +340,7 @@ public class DoseSchedulerService
                     TimesSummary = string.Join(", ", slots.Select(s => s.TimeText)),
                     DaysOfWeek = orderedRules.First().DaysOfWeek,
                     IsEnabled = orderedRules.Any(r => r.IsEnabled),
+                    SnoozeMinutes = (med != null && med.SnoozeMinutes > 0) ? med.SnoozeMinutes : 15,
                     Rules = orderedRules.Select(r => new ManagerRuleItem
                     {
                         ReminderId = r.Id,
@@ -377,6 +380,52 @@ public class DoseSchedulerService
 
         await ActivityLogger.LogAsync(db, ActivityAction.ReminderChanged, "Reminder", rule.Id,
             $"Changed {med?.Name ?? "medicine"} reminder time to {newTime:hh\\:mm}.");
+
+        await SyncPendingDosesAndAlarmsAsync();
+    }
+
+    // 7. Edit Snooze Minutes per medicine
+    public async Task UpdateMedicineSnoozeMinutesAsync(Guid medicineId, int minutes)
+    {
+        var db = await _database.GetAsync();
+        var med = await db.FindAsync<Medicine>(medicineId);
+        if (med == null) return;
+
+        med.SnoozeMinutes = Math.Clamp(minutes, 1, 240);
+        med.Touch();
+        await db.UpdateAsync(med);
+
+        await ActivityLogger.LogAsync(db, ActivityAction.ReminderChanged, "Medicine", med.Id,
+            $"Set snooze duration for {med.Name} to {med.SnoozeMinutes} minutes.");
+    }
+
+    // 8. Edit Repeat Days per medicine
+    public async Task UpdateMedicineDaysAsync(Guid medicineId, int newDaysOfWeek)
+    {
+        if (newDaysOfWeek <= 0) return;
+
+        var db = await _database.GetAsync();
+        var med = await db.FindAsync<Medicine>(medicineId);
+        var rules = await db.Table<Reminder>().Where(r => !r.IsDeleted && r.MedicineId == medicineId).ToListAsync();
+
+        foreach (var r in rules)
+        {
+            r.DaysOfWeek = newDaysOfWeek;
+            r.Touch();
+            await db.UpdateAsync(r);
+        }
+
+        var pending = (await db.Table<DoseLog>().Where(d => !d.IsDeleted && d.MedicineId == medicineId).ToListAsync())
+            .Where(d => d.Status == DoseStatus.Pending || d.Status == DoseStatus.Snoozed);
+        foreach (var p in pending)
+        {
+            p.IsDeleted = true;
+            p.Touch();
+            await db.UpdateAsync(p);
+        }
+
+        await ActivityLogger.LogAsync(db, ActivityAction.ReminderChanged, "Medicine", medicineId,
+            $"Updated repeat days for {med?.Name ?? "medicine"}.");
 
         await SyncPendingDosesAndAlarmsAsync();
     }
@@ -427,7 +476,7 @@ public class DoseSchedulerService
         await SyncPendingDosesAndAlarmsAsync();
     }
 
-    // 7. MARK DOSE AS TAKEN -> Updates DoseLog AND deducts Pill/Syrup/Cream stock atomically!
+    // 9. MARK DOSE AS TAKEN -> Updates DoseLog AND deducts Pill/Syrup/Cream stock atomically!
     public async Task<(bool LowStock, string Message)> MarkDoseTakenAsync(Guid doseLogId)
     {
         var db = await _database.GetAsync();
@@ -517,19 +566,36 @@ public class DoseSchedulerService
         await _notifications.RefreshUpcomingAlarmsAsync();
     }
 
-    public async Task SnoozeDoseAsync(Guid doseLogId, int minutes = 15)
+    // 10. SNOOZE: Adds minutes to user's scheduled time (or SnoozedUntil if snoozed again)
+    public async Task<(int Minutes, DateTime? SnoozeUntilUtc)> SnoozeDoseAsync(Guid doseLogId, int? customMinutes = null)
     {
         var db = await _database.GetAsync();
         var log = await db.FindAsync<DoseLog>(doseLogId);
-        if (log == null) return;
+        if (log == null) return (15, null);
 
-        var snoozeUntilUtc = DateTime.UtcNow.AddMinutes(minutes);
+        var med = await db.FindAsync<Medicine>(log.MedicineId);
+        int minutes = customMinutes ?? (med != null && med.SnoozeMinutes > 0 ? med.SnoozeMinutes : 15);
+        if (minutes < 1) minutes = 15;
+
+        var scheduledUtc = DateTime.SpecifyKind(log.ScheduledAt, DateTimeKind.Utc);
+        var baseTimeUtc = log.SnoozedUntil.HasValue
+            ? DateTime.SpecifyKind(log.SnoozedUntil.Value, DateTimeKind.Utc)
+            : scheduledUtc;
+
+        var snoozeUntilUtc = baseTimeUtc.AddMinutes(minutes);
+
+        if (snoozeUntilUtc <= DateTime.UtcNow)
+        {
+            snoozeUntilUtc = DateTime.UtcNow.AddMinutes(minutes);
+        }
+
         log.Status = DoseStatus.Snoozed;
         log.SnoozedUntil = snoozeUntilUtc;
         log.Touch();
         await db.UpdateAsync(log);
 
         await _notifications.ScheduleSnoozeAlarmAsync(log, snoozeUntilUtc);
+        return (minutes, snoozeUntilUtc);
     }
 
     public async Task DeleteDoseLogAsync(Guid doseLogId)
