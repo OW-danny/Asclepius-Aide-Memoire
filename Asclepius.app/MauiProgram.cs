@@ -22,6 +22,11 @@ namespace Asclepius.app
             builder.Services.AddSingleton<Asclepius.App.Services.NotificationService>();
             builder.Services.AddSingleton<Asclepius.App.Services.StockIntakeService>();
             builder.Services.AddSingleton<Asclepius.App.Services.DoseSchedulerService>();
+            builder.Services.AddSingleton<Asclepius.App.Services.DoseService>();
+            builder.Services.AddSingleton<Asclepius.App.Services.DoseSchedulerService>();
+            builder.Services.AddSingleton<Asclepius.App.Services.DoseService>();
+            builder.Services.AddSingleton<Asclepius.App.Services.SeedData>();
+            
 #if DEBUG
             builder.Services.AddBlazorWebViewDeveloperTools();
     		builder.Logging.AddDebug();
