@@ -13,15 +13,22 @@ public class NotificationService
         _database = database;
     }
 
+    // 1. Check & Ask Permission (Android 13+ / iOS; Windows doesn't use mobile runtime prompts)
     public async Task<bool> EnsurePermissionAsync()
     {
         try
         {
+#if ANDROID || IOS
             if (!await LocalNotificationCenter.Current.AreNotificationsEnabled())
             {
                 return await LocalNotificationCenter.Current.RequestNotificationPermission();
             }
             return true;
+#else
+            // On Windows, mobile permission prompts aren't supported and often return false
+            await Task.CompletedTask;
+            return true;
+#endif
         }
         catch
         {
@@ -29,13 +36,14 @@ public class NotificationService
         }
     }
 
+    // 2. Quick 5-Second Test Alarm
     public async Task<(bool Ok, string Message)> SendTestAlarmAsync()
     {
         try
         {
             var granted = await EnsurePermissionAsync();
             if (!granted)
-                return (false, "Notification permission was denied.");
+                return (false, "Notification permission was denied. Enable Notifications in Phone Settings → Apps → Asclepius.");
 
             var request = new NotificationRequest
             {
@@ -49,7 +57,12 @@ public class NotificationService
                 }
             };
 
-            await LocalNotificationCenter.Current.Show(request);
+            var sent = await LocalNotificationCenter.Current.Show(request);
+            if (!sent)
+            {
+                return (false, "Windows blocked the local toast (check Windows Settings → System → Notifications, or test on Android Emulator/Phone!).");
+            }
+
             return (true, "Test alarm scheduled! Wait 5 seconds (or minimize the app) to see it pop up!");
         }
         catch (Exception ex)
@@ -58,6 +71,7 @@ public class NotificationService
         }
     }
 
+    // 3. Low Supply Alert
     public async Task SendLowStockAlertAsync(string medicineName, string remainingDisplay)
     {
         try
@@ -81,6 +95,7 @@ public class NotificationService
         catch { }
     }
 
+    // 4. Snooze Alarm
     public async Task ScheduleSnoozeAlarmAsync(DoseLog dose, DateTime snoozeUntilUtc)
     {
         try
@@ -105,6 +120,7 @@ public class NotificationService
         catch { }
     }
 
+    // 5. Refresh Next 3 Days of Pending Alarms (iOS 64-limit safe)
     public async Task RefreshUpcomingAlarmsAsync()
     {
         var db = await _database.GetAsync();
