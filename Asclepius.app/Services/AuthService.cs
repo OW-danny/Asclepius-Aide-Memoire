@@ -11,6 +11,7 @@ public interface IAuthService
     bool IsLoggedIn { get; }
     Guid? CurrentUserId { get; }
     string? CurrentUsername { get; }
+    string? CurrentUserEmail { get; }
     event Action? OnAuthStateChanged;
 
     Task InitializeAsync();
@@ -31,7 +32,8 @@ public class LocalAuthService : IAuthService
     private const string UserIdKey = "asclepius_user_id";
     private const string UsernameKey = "asclepius_username";
     private const string RoleKey = "asclepius_role";
-
+    private const string EmailKey = "asclepius_user_email";
+    public string? CurrentUserEmail { get; private set; }
     public bool IsLoggedIn => CurrentUserId.HasValue;
     public Guid? CurrentUserId { get; private set; }
     public string? CurrentUsername { get; private set; }
@@ -59,6 +61,7 @@ public class LocalAuthService : IAuthService
     {
         var savedId = await SecureStorage.Default.GetAsync(UserIdKey);
         var savedName = await SecureStorage.Default.GetAsync(UsernameKey);
+        CurrentUserEmail = await SecureStorage.Default.GetAsync(EmailKey);
 
         if (Guid.TryParse(savedId, out var userId) && !string.IsNullOrEmpty(savedName))
         {
@@ -114,12 +117,21 @@ public class LocalAuthService : IAuthService
         if (account == null || !PasswordHelper.VerifyPassword(dto.Password, account.PasswordHash, account.Salt))
             return new AuthResponseDto { IsSuccess = false, Message = "Invalid username/email or password." };
 
-        if (account.Role.Equals("doctor", StringComparison.OrdinalIgnoreCase))
-            return new AuthResponseDto { IsSuccess = false, Message = "Doctor accounts can only access the read-only web portal." };
+        if (account.Role.Equals("doctor", StringComparison.OrdinalIgnoreCase) ||
+    account.Role.Equals("caretaker", StringComparison.OrdinalIgnoreCase))
+        {
+            return new AuthResponseDto
+            {
+                IsSuccess = false,
+                Message = "Doctor and Caretaker accounts are web-only. Please sign in on the Web Portal."
+            };
+        }
 
         await SecureStorage.Default.SetAsync(UserIdKey, account.Id.ToString());
         await SecureStorage.Default.SetAsync(UsernameKey, account.Username);
         await SecureStorage.Default.SetAsync(RoleKey, account.Role);
+        await SecureStorage.Default.SetAsync(EmailKey, account.Email);
+        CurrentUserEmail = account.Email;
 
         CurrentUserId = account.Id;
         CurrentUsername = account.Username;

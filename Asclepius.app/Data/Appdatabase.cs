@@ -116,6 +116,7 @@ public class WebArchiveOutbox
     public DateTime DateFinished { get; set; }
     public string Note { get; set; } = "";
     public bool IsUploadedToServer { get; set; }
+    public string ClientEmail { get; set; } = "";
 }
 public class ChronicCondition : SyncEntity
 {

@@ -1,5 +1,6 @@
 ﻿using System.Net.Http.Json;
 using MedReminder.Data;
+using Microsoft.Maui.Devices;
 
 namespace Asclepius.App.Services;
 
@@ -9,8 +10,6 @@ public class MedicineStockView
     public MedicineType TypeInfo { get; set; } = new();
     public Prescription? Prescription { get; set; }
     public ChronicCondition? ChronicCondition { get; set; }
-
-    // Today's DoseLogs so the segmented green bar knows which parts are already Taken!
     public List<DoseLog> TodayLogs { get; set; } = new();
     public int TakenTodayCount { get; set; }
 
@@ -25,6 +24,7 @@ public class MedicineStockView
     public bool IsLowStock => CurrentStock <= Medicine.LowStockThreshold;
     public bool IsExpired => TypeInfo.ExpireDate.Date < DateTime.Today;
 }
+
 public class ChronicConditionView
 {
     public ChronicCondition Condition { get; set; } = new();
@@ -33,22 +33,46 @@ public class ChronicConditionView
 
 public class WebArchiveUploadDto
 {
+    public string ClientEmail { get; set; } = "";
     public string MedicineName { get; set; } = "";
     public DateTime DateOfUse { get; set; }
     public DateTime DateFinished { get; set; }
     public string Note { get; set; } = "";
 }
 
+public class PushedMedicineDto
+{
+    public Guid Id { get; set; }
+    public string CaretakerName { get; set; } = "";
+    public string MedicineName { get; set; } = "";
+    public string DoseStrength { get; set; } = "";
+    public int Category { get; set; }
+    public decimal InitialStock { get; set; }
+    public int IntakesPerDay { get; set; }
+    public decimal AmountPerIntake { get; set; }
+    public int DurationDays { get; set; }
+    public bool IsChronic { get; set; }
+    public string Instructions { get; set; } = "";
+}
+
 public class StockIntakeService
 {
     private readonly AppDatabase _database;
     private readonly NotificationService _notifications;
+    private readonly IAuthService _auth;
 
-    public StockIntakeService(AppDatabase database, NotificationService notifications)
+    public StockIntakeService(AppDatabase database, NotificationService notifications, IAuthService auth)
     {
         _database = database;
         _notifications = notifications;
+        _auth = auth;
     }
+
+    // Update 5123 if your Asclepius Aide-Memoire launchSettings.json uses a different HTTP port
+    private static string GetServerBaseUrl() =>
+        DeviceInfo.Platform == DevicePlatform.Android
+            ? "http://10.0.2.2:5123"
+            : "https://localhost:7131";
 
     public async Task<List<MedicineStockView>> GetStockListAsync()
     {
@@ -67,7 +91,6 @@ public class StockIntakeService
             .Where(d => !d.IsDeleted && d.ScheduledAt >= todayStartUtc && d.ScheduledAt < tomorrowStartUtc)
             .OrderBy(d => d.ScheduledAt)
             .ToListAsync();
-     
 
         var result = new List<MedicineStockView>();
 
@@ -81,19 +104,20 @@ public class StockIntakeService
                 MedicineCategory.Cream => (MedicineType?)creams.FirstOrDefault(c => c.MId == med.MedicineTypeId) ?? baseType,
                 _ => baseType ?? new MedicineType { MedicineName = med.Name }
             };
-            var condition = med.ChronicConditionId.HasValue
-                ? conditions.FirstOrDefault(c => c.Id == med.ChronicConditionId.Value)
-                : null;
 
             var rx = med.PrescriptionId.HasValue
                 ? prescriptions.FirstOrDefault(p => p.Id == med.PrescriptionId.Value)
                 : null;
+
+            var condition = med.ChronicConditionId.HasValue
+                ? conditions.FirstOrDefault(c => c.Id == med.ChronicConditionId.Value)
+                : null;
+
             var medLogsToday = todayLogs.Where(l => l.MedicineId == med.Id).ToList();
 
-            DateTime midnightUtc = DateTime.Today.ToUniversalTime();
-            DateTime resetFloorUtc = med.LastResetAt.HasValue && med.LastResetAt.Value > midnightUtc
+            DateTime resetFloorUtc = med.LastResetAt.HasValue && med.LastResetAt.Value > todayStartUtc
                 ? DateTime.SpecifyKind(med.LastResetAt.Value, DateTimeKind.Utc)
-                : midnightUtc;
+                : todayStartUtc;
 
             int takenSinceReset = medLogsToday.Count(l =>
                 l.Status == DoseStatus.Taken &&
@@ -104,10 +128,9 @@ public class StockIntakeService
                 Medicine = med,
                 TypeInfo = resolvedType,
                 Prescription = rx,
-                TodayLogs = medLogsToday,
                 ChronicCondition = condition,
+                TodayLogs = medLogsToday,
                 TakenTodayCount = takenSinceReset
-
             });
         }
 
@@ -130,10 +153,11 @@ public class StockIntakeService
         Guid? chronicConditionId = null)
     {
         var db = await _database.GetAsync();
+        bool ongoing = isChronic || chronicConditionId.HasValue;
         int safeIntakes = Math.Max(1, intakesPerDay);
-        int safeDays = isChronic ? 0 : Math.Max(1, durationDays);
+        int safeDays = ongoing ? 0 : Math.Max(1, durationDays);
         decimal safeAmount = Math.Max(0.5m, amountPerIntake);
-        decimal prescribedTotal = isChronic ? 0 : (safeIntakes * safeDays * safeAmount);
+        decimal prescribedTotal = ongoing ? 0 : (safeIntakes * safeDays * safeAmount);
 
         string unit = category switch
         {
@@ -209,13 +233,13 @@ public class StockIntakeService
                 MedicineTypeId = typeId,
                 PrescriptionId = rx.Id,
                 ChronicConditionId = chronicConditionId,
-                IsChronic = isChronic || chronicConditionId.HasValue, // Chronic meds always have ∞ duration!
+                IsChronic = ongoing,
                 Name = name.Trim(),
                 Form = category.ToString(),
                 Dosage = dosageDisplay,
                 Instructions = instructions,
                 StartDate = DateTime.Today,
-                EndDate = (isChronic || chronicConditionId.HasValue) ? null : DateTime.Today.AddDays(safeDays),
+                EndDate = ongoing ? null : DateTime.Today.AddDays(safeDays),
                 StockQuantity = initialStock,
                 LowStockThreshold = lowThreshold,
                 DoseAmount = safeAmount,
@@ -284,7 +308,6 @@ public class StockIntakeService
             med.Touch();
             conn.Update(med);
 
-            // Update the clicked pending DoseLog or find next pending DoseLog, otherwise create an ad-hoc log
             DoseLog? targetLog = specificDoseLogId.HasValue
                 ? conn.Find<DoseLog>(specificDoseLogId.Value)
                 : conn.Table<DoseLog>()
@@ -413,6 +436,26 @@ public class StockIntakeService
         }
     }
 
+    public async Task<string> ResetTodayIntakesAsync(Guid medicineId)
+    {
+        try
+        {
+            var db = await _database.GetAsync();
+            var med = await db.FindAsync<Medicine>(medicineId);
+            if (med == null) return "Medicine not found.";
+
+            med.LastResetAt = DateTime.UtcNow;
+            med.Touch();
+            await db.UpdateAsync(med);
+
+            return $"Reset daily intake buttons for {med.Name}!";
+        }
+        catch (Exception ex)
+        {
+            return $"Reset error: {ex.Message}";
+        }
+    }
+
     public async Task<string> UploadToWebAndDeleteFromMobileAsync(
         Guid medicineId,
         DateTime finishDate,
@@ -425,8 +468,14 @@ public class StockIntakeService
             var med = await db.FindAsync<Medicine>(medicineId);
             if (med == null) return "Medicine not found.";
 
+            var email = _auth.CurrentUserEmail ?? "student@gmail.com";
+            var uploadUrl = string.IsNullOrWhiteSpace(webServerUploadUrl)
+                ? $"{GetServerBaseUrl()}/api/WebArchive/upload"
+                : webServerUploadUrl;
+
             var payload = new WebArchiveUploadDto
             {
+                ClientEmail = email,
                 MedicineName = med.Name,
                 DateOfUse = med.StartDate,
                 DateFinished = finishDate,
@@ -434,24 +483,22 @@ public class StockIntakeService
             };
 
             bool uploadedLive = false;
-            if (!string.IsNullOrWhiteSpace(webServerUploadUrl))
+            try
             {
-                try
-                {
-                    using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-                    var response = await http.PostAsJsonAsync(webServerUploadUrl, payload);
-                    uploadedLive = response.IsSuccessStatusCode;
-                }
-                catch
-                {
-                    uploadedLive = false;
-                }
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+                var response = await http.PostAsJsonAsync(uploadUrl, payload);
+                uploadedLive = response.IsSuccessStatusCode;
+            }
+            catch
+            {
+                uploadedLive = false;
             }
 
             await db.RunInTransactionAsync(conn =>
             {
                 conn.Insert(new WebArchiveOutbox
                 {
+                    ClientEmail = email,
                     MedicineName = payload.MedicineName,
                     DateOfUse = payload.DateOfUse,
                     DateFinished = payload.DateFinished,
@@ -501,27 +548,92 @@ public class StockIntakeService
             .OrderByDescending(w => w.DateFinished)
             .ToListAsync();
     }
-    // 7. MANUAL RESET FOR TODAY (Resets green buttons back to 0/N without deleting history or stock!)
-    public async Task<string> ResetTodayIntakesAsync(Guid medicineId)
+
+    public async Task<(int SentCount, string Message)> SyncWebArchiveQueueAsync(bool forceResendAll = false)
     {
+        var db = await _database.GetAsync();
+        var pending = forceResendAll
+            ? await db.Table<WebArchiveOutbox>().ToListAsync()
+            : await db.Table<WebArchiveOutbox>().Where(w => !w.IsUploadedToServer).ToListAsync();
+
+        if (pending.Count == 0)
+            return (0, "No archive items to send.");
+
+        var email = (await GetLiveUserEmailAsync()) ?? "student@gmail.com";
+        int sent = 0;
+
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
+        var url = $"{GetServerBaseUrl()}/api/WebArchive/upload";
+
+        foreach (var item in pending)
+        {
+            try
+            {
+                var payload = new WebArchiveUploadDto
+                {
+                    ClientEmail = email,
+                    MedicineName = item.MedicineName,
+                    DateOfUse = item.DateOfUse,
+                    DateFinished = item.DateFinished,
+                    Note = item.Note
+                };
+
+                var res = await http.PostAsJsonAsync(url, payload);
+                if (res.IsSuccessStatusCode)
+                {
+                    item.ClientEmail = email;
+                    item.IsUploadedToServer = true;
+                    await db.UpdateAsync(item);
+                    sent++;
+                }
+            }
+            catch { }
+        }
+
+        return sent > 0
+            ? (sent, $"Uploaded {sent} archive item(s) to Web Server for '{email}'!")
+            : (0, $"Could not upload to {GetServerBaseUrl()}. Make sure the Server is running!");
+    }
+
+    public async Task<(int AddedCount, string Message)> PullCaretakerMedicinesAsync()
+    {
+        var email = await GetLiveUserEmailAsync();
+        if (string.IsNullOrWhiteSpace(email))
+            return (0, "Please log in with your email first.");
+
         try
         {
-            var db = await _database.GetAsync();
-            var med = await db.FindAsync<Medicine>(medicineId);
-            if (med == null) return "Medicine not found.";
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
+            var url = $"{GetServerBaseUrl()}/api/WebArchive/pending-meds?clientEmail={Uri.EscapeDataString(email)}";
+            var pushed = await http.GetFromJsonAsync<List<PushedMedicineDto>>(url);
 
-            med.LastResetAt = DateTime.UtcNow;
-            med.Touch();
-            await db.UpdateAsync(med);
+            if (pushed == null || pushed.Count == 0)
+                return (0, $"Checked server for '{email}': 0 pending medicines found.");
 
-            return $"Reset daily intake buttons for {med.Name}!";
+            int added = 0;
+            foreach (var p in pushed)
+            {
+                await AddMedicineWithTypeAsync(
+                    p.MedicineName, p.DoseStrength, (MedicineCategory)p.Category,
+                    DateTime.Today.AddYears(1), p.InitialStock, p.IntakesPerDay,
+                    p.AmountPerIntake, p.DurationDays, lowThreshold: 5,
+                    doctorName: $"Caretaker: {p.CaretakerName}",
+                    instructions: p.Instructions,
+                    isChronic: p.IsChronic);
+
+                await http.PostAsync($"{GetServerBaseUrl()}/api/WebArchive/ack-pulled/{p.Id}", null);
+                added++;
+            }
+
+            return (added, $"Received {added} new medicine(s) for '{email}' from your Caretaker!");
         }
         catch (Exception ex)
         {
-            return $"Reset error: {ex.Message}";
+            return (0, $"Sync error for '{email}': {ex.Message}");
         }
     }
-    // 8. CHRONIC CONDITIONS & INFINITE MEDICINES
+
+    // CHRONIC CONDITIONS & INFINITE MEDICINES
     public async Task<List<ChronicCondition>> GetAllChronicConditionsAsync()
     {
         var db = await _database.GetAsync();
@@ -565,7 +677,7 @@ public class StockIntakeService
 
         med.ChronicConditionId = conditionId;
         med.IsChronic = true;
-        med.EndDate = null; // Duration = Infinity!
+        med.EndDate = null;
         med.DurationDays = 0;
         med.Touch();
         await db.UpdateAsync(med);
@@ -581,7 +693,6 @@ public class StockIntakeService
         condition.Touch();
         await db.UpdateAsync(condition);
 
-        // Unlink associated medicines safely (keeping their stock & reminders working)
         var linkedMeds = await db.Table<Medicine>()
             .Where(m => !m.IsDeleted && m.ChronicConditionId == conditionId)
             .ToListAsync();
@@ -591,5 +702,16 @@ public class StockIntakeService
             med.Touch();
             await db.UpdateAsync(med);
         }
+    }
+    private async Task<string?> GetLiveUserEmailAsync()
+    {
+        if (_auth.CurrentUserId.HasValue)
+        {
+            var db = await _database.GetAsync();
+            var acc = await db.FindAsync<LocalAccount>(_auth.CurrentUserId.Value);
+            if (!string.IsNullOrWhiteSpace(acc?.Email))
+                return acc.Email.Trim();
+        }
+        return _auth.CurrentUserEmail?.Trim();
     }
 }

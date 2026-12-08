@@ -7,15 +7,20 @@
 @inject NavigationManager NavManager
 @inject UiFeedbackService Ui
 
-<div class="container py-3" style="max-width: 520px;">
-    <div class="d-flex justify-content-between align-items-center mb-3">
+<div class="container-fluid px-2 py-3" style="max-width: 500px; overflow-x: hidden;">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <div>
-            <h3 class="fw-bold mb-0">💊 Medicine Intake & Stock</h3>
-            <small class="text-muted">Stock, Prescription Progress & Web Archive</small>
+            <h4 class="fw-bold mb-0">💊 Medicine Intake & Stock</h4>
+            <small class="text-muted">Stock, Prescription & Web Sync</small>
         </div>
-        <button type="button" class="btn btn-primary btn-sm" @onclick="() => showAddForm = !showAddForm">
-            @(showAddForm ? "Close" : "+ Add Med")
-        </button>
+        <div class="d-flex gap-2">
+            <button type="button" class="btn btn-primary btn-sm" @onclick="() => showAddForm = !showAddForm">
+                @(showAddForm ? "Close" : "+ Add Med")
+            </button>
+            <button type="button" class="btn btn-outline-primary btn-sm" @onclick="CheckCaretakerMeds">
+                📩 Sync Caretaker
+            </button>
+        </div>
     </div>
 
     <!-- ADD MEDICINE FORM -->
@@ -88,7 +93,6 @@
                     </div>
                 </div>
 
-                <!-- SINGLE CHRONIC / INFINITE ROW -->
                 <div class="row g-2 align-items-center mb-2 mt-1">
                     <div class="col-6">
                         <div class="form-check">
@@ -136,7 +140,7 @@
     @if (items.Count == 0)
     {
         <div class="text-center text-muted py-5">
-            <p>No active medicines in stock yet. Tap <strong>+ Add Med</strong> above to add Pills, Syrups, or Creams!</p>
+            <p>No active medicines in stock yet. Tap <strong>+ Add Med</strong> above or <strong>📩 Sync Caretaker</strong>!</p>
         </div>
     }
     else
@@ -299,9 +303,13 @@
         }
     }
 
-    <!-- WEB ARCHIVE QUEUE -->
+    <!-- WEB ARCHIVE QUEUE & SYNC -->
     @if (webQueue.Count > 0)
     {
+        <button type="button" class="btn btn-primary btn-sm w-100 mt-2" @onclick="SendAllToWeb">
+            ☁️ Sync Archive to Web Server (@webQueue.Count)
+        </button>
+
         <button type="button" class="btn btn-outline-secondary btn-sm w-100 mt-2" @onclick="() => showWebQueue = !showWebQueue">
             @(showWebQueue ? "▲ Hide" : "▼ View") Ready for Web Server (@webQueue.Count)
         </button>
@@ -320,6 +328,10 @@
                                 </span>
                             </div>
                             <div class="text-muted">Used: @w.DateOfUse.ToString("yyyy-MM-dd") → Finished: @w.DateFinished.ToString("yyyy-MM-dd")</div>
+                            @if (!string.IsNullOrEmpty(w.ClientEmail))
+                            {
+                                <div class="text-muted">Account: @w.ClientEmail</div>
+                            }
                             <div class="mt-1"><strong>Note:</strong> @w.Note</div>
                         </div>
                     </div>
@@ -522,6 +534,22 @@
         archivingMedId = null;
         showWebQueue = true;
         Ui.Success(msg, "Archived & Removed", 6);
+        await LoadData();
+    }
+
+    private async Task SendAllToWeb()
+    {
+        var res = await StockService.SyncWebArchiveQueueAsync(forceResendAll: true);
+        if (res.SentCount > 0) Ui.Success(res.Message, "Synced to Web");
+        else Ui.Warning(res.Message, "Sync Status");
+        await LoadData();
+    }
+
+    private async Task CheckCaretakerMeds()
+    {
+        var res = await StockService.PullCaretakerMedicinesAsync();
+        if (res.AddedCount > 0) Ui.Success(res.Message, "New Medicine Received!");
+        else Ui.Info(res.Message, "Caretaker Sync");
         await LoadData();
     }
 }
