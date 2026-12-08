@@ -1,0 +1,450 @@
+﻿@page "/profile"
+@using Asclepius.App.Services
+@inject UserSettingsService SettingsService
+@inject IAuthService AuthService
+@inject UiFeedbackService Ui
+@inject NavigationManager NavManager
+@using MedReminder.Data
+@inject StockIntakeService StockService
+
+<div class="container py-3" style="max-width: 520px;">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h3 class="fw-bold mb-0">👤 Profile & Settings</h3>
+            <small class="text-muted">Account info, security, notifications & format</small>
+        </div>
+    </div>
+
+    @if (!AuthService.IsLoggedIn)
+    {
+        <div class="card shadow-sm border-0">
+            <div class="card-body text-center py-4">
+                <div style="font-size: 2rem;">🔒</div>
+                <h5 class="fw-bold mt-2">Sign In Required</h5>
+                <p class="text-muted small mb-3">Please log in to view and manage your personal settings.</p>
+                <button type="button" class="btn btn-primary btn-sm" @onclick='() => NavManager.NavigateTo("/")'>
+                    Go to Login
+                </button>
+            </div>
+        </div>
+    }
+    else
+    {
+        <!-- CARD 1: PERSONAL PROFILE -->
+        <div class="card shadow-sm border-0 mb-3">
+            <div class="card-body">
+                <div class="d-flex align-items-center gap-3 mb-3">
+                    <div class="d-flex align-items-center justify-content-center bg-primary text-white fw-bold"
+                         style="width: 52px; height: 52px; border-radius: 50%; font-size: 1.3rem;">
+                        @(string.IsNullOrEmpty(model.DisplayName) ? "U" : model.DisplayName[..1].ToUpper())
+                    </div>
+                    <div>
+                        <h5 class="fw-bold mb-0">@model.DisplayName</h5>
+                        <small class="text-muted">@@@model.Username • Role: <span class="badge bg-info text-dark">@model.Role</span></small>
+                    </div>
+                </div>
+
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold">Display Name</label>
+                    <input class="form-control form-control-sm" @bind="model.DisplayName" placeholder="Your name" />
+                </div>
+
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold">Email Address</label>
+                    <input type="email" class="form-control form-control-sm" @bind="model.Email" placeholder="name@domain.com" />
+                </div>
+            </div>
+        </div>
+        <!-- CARD 1B: CHRONIC DISEASES & INFINITE MEDICINES TABLE -->
+        <div class="card shadow-sm border-0 mb-3">
+            <div class="card-body">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <div>
+                        <h6 class="fw-bold mb-0">🩺 Chronic Diseases & Medicines</h6>
+                        <small class="text-muted">Ongoing conditions (∞ Infinite duration)</small>
+                    </div>
+                    <button type="button" class="btn btn-outline-primary btn-sm" @onclick="() => showAddCondition = !showAddCondition">
+                        @(showAddCondition ? "Close" : "+ Add Disease")
+                    </button>
+                </div>
+
+                @if (showAddCondition)
+                {
+                    <div class="p-2 mb-3 rounded border bg-light small">
+                        <div class="mb-2">
+                            <label class="form-label mb-1 fw-semibold">Chronic Disease Name</label>
+                            <input class="form-control form-control-sm" @bind="newConditionName" placeholder="e.g. Hypertension, Type 2 Diabetes" />
+                        </div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-6">
+                                <label class="form-label mb-1 fw-semibold">Diagnosed Date</label>
+                                <input type="date" class="form-control form-control-sm" @bind="newConditionDate" />
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label mb-1 fw-semibold">Notes (Optional)</label>
+                                <input class="form-control form-control-sm" @bind="newConditionNotes" placeholder="e.g. Morning check" />
+                            </div>
+                        </div>
+                        <button type="button" class="btn btn-success btn-sm w-100" @onclick="AddChronicCondition">
+                            Save Chronic Disease
+                        </button>
+                    </div>
+                }
+
+                @if (chronicList.Count == 0)
+                {
+                    <div class="text-center text-muted small py-3">
+                        No chronic conditions added yet. Tap <strong>+ Add Disease</strong> above to list yours.
+                    </div>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle mb-0 small">
+                            <thead class="table-light">
+                                <tr>
+                                    <th>Disease</th>
+                                    <th>Medicines (∞)</th>
+                                    <th class="text-end">Action</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var row in chronicList)
+                                {
+                                    <tr>
+                                        <td>
+                                            <div class="fw-bold">@row.Condition.ConditionName</div>
+                                            @if (row.Condition.DiagnosedDate.HasValue)
+                                            {
+                                                <div class="text-muted" style="font-size: 11px;">Since @row.Condition.DiagnosedDate.Value.ToString("yyyy-MM-dd")</div>
+                                            }
+                                            @if (!string.IsNullOrEmpty(row.Condition.Notes))
+                                            {
+                                                <div class="text-muted" style="font-size: 11px;">@row.Condition.Notes</div>
+                                            }
+                                        </td>
+                                        <td>
+                                            @if (row.LinkedMedicines.Count == 0)
+                                            {
+                                                <span class="text-muted" style="font-size: 11px;">None linked</span>
+                                            }
+                                            else
+                                            {
+                                                @foreach (var lm in row.LinkedMedicines)
+                                                {
+                                                    <div class="mb-1">
+                                                        <span class="badge bg-info text-dark">
+                                                            💊 @lm.TypeInfo.MedicineName (∞)
+                                                        </span>
+                                                        <span class="text-muted d-block" style="font-size: 11px;">
+                                                            @lm.StockDisplay left • @lm.Medicine.IntakesPerDay/day
+                                                        </span>
+                                                    </div>
+                                                }
+                                            }
+                                            <button type="button"
+                                                    class="btn btn-link btn-sm p-0 text-decoration-none"
+                                                    style="font-size: 12px;"
+                                                    @onclick="() => ToggleAddChronicMed(row.Condition.Id)">
+                                                @(addingMedForConditionId == row.Condition.Id ? "Cancel" : "+ Add Med (∞)")
+                                            </button>
+                                        </td>
+                                        <td class="text-end">
+                                            <button type="button"
+                                                    class="btn btn-outline-danger btn-sm py-0 px-2"
+                                                    @onclick="() => DeleteChronicCondition(row.Condition)">
+                                                🗑️
+                                            </button>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
+
+                <!-- INLINE ADD INFINITE MEDICINE FOR SELECTED CHRONIC DISEASE -->
+                @if (addingMedForConditionId.HasValue)
+                {
+                    var targetName = chronicList.FirstOrDefault(c => c.Condition.Id == addingMedForConditionId.Value)?.Condition.ConditionName ?? "";
+                    <div class="mt-3 p-2 rounded border border-info bg-light small">
+                        <div class="fw-bold text-primary mb-2">
+                            ➕ Add Ongoing (∞) Medicine for @targetName
+                        </div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-7">
+                                <input class="form-control form-control-sm" @bind="cMedName" placeholder="Medicine name" />
+                            </div>
+                            <div class="col-5">
+                                <input class="form-control form-control-sm" @bind="cMedDose" placeholder="Dose (10mg)" />
+                            </div>
+                        </div>
+                        <div class="row g-2 mb-2">
+                            <div class="col-4">
+                                <select class="form-select form-select-sm" @bind="cMedCategory">
+                                    <option value="@MedicineCategory.Pill">Pill</option>
+                                    <option value="@MedicineCategory.Syrup">Syrup</option>
+                                    <option value="@MedicineCategory.Cream">Cream</option>
+                                </select>
+                            </div>
+                            <div class="col-4">
+                                <input type="number" step="0.5" class="form-control form-control-sm" @bind="cMedStock" placeholder="Stock" title="Initial Stock" />
+                            </div>
+                            <div class="col-4">
+                                <input type="number" min="1" max="12" class="form-control form-control-sm" @bind="cMedIntakesPerDay" placeholder="/day" title="Intakes per day" />
+                            </div>
+                        </div>
+                        <div class="small text-muted mb-2">Duration: <strong>∞ Infinite (Ongoing)</strong></div>
+                        <button type="button" class="btn btn-primary btn-sm w-100" @onclick="SaveChronicMedicine">
+                            Save Ongoing Medicine (∞)
+                        </button>
+                    </div>
+                }
+            </div>
+        </div>
+
+        <!-- CARD 2: NOTIFICATION PREFERENCES -->
+        <div class="card shadow-sm border-0 mb-3">
+            <div class="card-body">
+                <h6 class="fw-bold mb-3">🔔 Notification Preferences</h6>
+
+                <div class="form-check form-switch mb-3">
+                    <input class="form-check-input" type="checkbox" id="notifSwitch" @bind="model.NotificationsEnabled" />
+                    <label class="form-check-label fw-semibold small" for="notifSwitch">
+                        Enable Medicine Reminder Alarms
+                    </label>
+                </div>
+
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold">Reminder Sound</label>
+                    <select class="form-select form-select-sm" @bind="model.ReminderSound" disabled="@(!model.NotificationsEnabled)">
+                        <option value="Default">Default System Chime</option>
+                        <option value="Gentle Chime">Gentle Chime</option>
+                        <option value="Morning Bell">Morning Bell</option>
+                        <option value="Urgent Alert">Urgent Medical Alert</option>
+                        <option value="Vibrate Only">Vibrate Only (Silent)</option>
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <!-- CARD 3: DATE & TIME FORMAT -->
+        <div class="card shadow-sm border-0 mb-3">
+            <div class="card-body">
+                <h6 class="fw-bold mb-3">🕒 Date & Time Display</h6>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Time Format</label>
+                        <select class="form-select form-select-sm" @bind="timeFormatSelection">
+                            <option value="24">24-Hour (14:30)</option>
+                            <option value="12">12-Hour (02:30 PM)</option>
+                        </select>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Date Format</label>
+                        <select class="form-select form-select-sm" @bind="model.DateFormat">
+                            <option value="dd/MM/yyyy">DD/MM/YYYY</option>
+                            <option value="MM/dd/yyyy">MM/DD/YYYY</option>
+                            <option value="yyyy-MM-dd">YYYY-MM-DD</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="p-2 rounded bg-light small text-muted mb-2">
+                    Live Preview: <strong>@GetPreviewText()</strong>
+                </div>
+
+                <button type="button" class="btn btn-primary btn-sm w-100 mt-1" @onclick="SaveAllSettings">
+                    💾 Save Profile & Preferences
+                </button>
+            </div>
+        </div>
+
+        <!-- CARD 4: CHANGE PASSWORD -->
+        <div class="card shadow-sm border-0 mb-3">
+            <div class="card-body">
+                <h6 class="fw-bold mb-3">🔑 Change Password</h6>
+
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold">Current Password</label>
+                    <input type="password" class="form-control form-control-sm" @bind="currentPassword" placeholder="••••••••" />
+                </div>
+                <div class="row g-2 mb-3">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">New Password</label>
+                        <input type="password" class="form-control form-control-sm" @bind="newPassword" placeholder="Min. 6 chars" />
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Confirm Password</label>
+                        <input type="password" class="form-control form-control-sm" @bind="confirmPassword" placeholder="Repeat new" />
+                    </div>
+                </div>
+
+                <button type="button" class="btn btn-outline-primary btn-sm w-100" @onclick="HandleChangePassword">
+                    Update Password
+                </button>
+            </div>
+        </div>
+
+        <!-- LOGOUT BUTTON -->
+        <button type="button" class="btn btn-outline-danger w-100 mb-4" @onclick="HandleLogout">
+            🚪 Log Out of Account
+        </button>
+    }
+</div>
+
+@code {
+    private UserProfileAndSettings model = new();
+    private string timeFormatSelection = "24";
+
+    private string currentPassword = "";
+    private string newPassword = "";
+    private string confirmPassword = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+
+        if (AuthService.IsLoggedIn)
+        {
+            model = await SettingsService.LoadAsync();
+            timeFormatSelection = model.Use24HourFormat ? "24" : "12";
+            chronicList = await StockService.GetChronicConditionsWithMedsAsync();
+        }
+    }
+
+    private string GetPreviewText()
+    {
+        var now = DateTime.Now;
+        var timeFmt = timeFormatSelection == "24" ? "HH:mm" : "hh:mm tt";
+        return $"{now.ToString(model.DateFormat)} • {now.ToString(timeFmt)}";
+    }
+
+    private async Task SaveAllSettings()
+    {
+        model.Use24HourFormat = (timeFormatSelection == "24");
+        var res = await SettingsService.SaveProfileAndPreferencesAsync(model);
+
+        if (res.Ok)
+            Ui.Success(res.Message, "Settings Saved");
+        else
+            Ui.Warning(res.Message, "Check Your Details");
+    }
+
+    private async Task HandleChangePassword()
+    {
+        if (string.IsNullOrWhiteSpace(currentPassword) || string.IsNullOrWhiteSpace(newPassword))
+        {
+            Ui.Warning("Please fill in both your current and new password.", "Missing Fields");
+            return;
+        }
+
+        if (newPassword.Length < 6)
+        {
+            Ui.Warning("Your new password must be at least 6 characters long.", "Password Too Short");
+            return;
+        }
+
+        if (newPassword != confirmPassword)
+        {
+            Ui.Warning("New password and confirmation do not match.", "Passwords Don't Match");
+            return;
+        }
+
+        var res = await AuthService.ChangePasswordAsync(currentPassword, newPassword);
+        if (res.IsSuccess)
+        {
+            currentPassword = "";
+            newPassword = "";
+            confirmPassword = "";
+            Ui.Success("Your password has been updated securely.", "Password Changed");
+        }
+        else
+        {
+            Ui.Error(res.Message, "Could Not Update Password");
+        }
+    }
+
+    private async Task HandleLogout()
+    {
+        bool hasUnsynced = await AuthService.HasUnsyncedChangesAsync();
+        string warningMsg = hasUnsynced
+            ? "You have unsynced changes on this device. Are you sure you want to log out?"
+            : "Are you sure you want to log out of Asclepius?";
+
+        bool ok = await Ui.ConfirmDeleteAsync("Log Out?", warningMsg, "Yes, Log Out");
+        if (!ok) return;
+
+        await AuthService.LogoutAsync();
+        Ui.Info("You have been safely logged out.", "See You Soon");
+        NavManager.NavigateTo("/");
+    }
+    private List<ChronicConditionView> chronicList = new();
+    private bool showAddCondition = false;
+    private string newConditionName = "";
+    private DateTime? newConditionDate = DateTime.Today;
+    private string newConditionNotes = "";
+
+    private Guid? addingMedForConditionId;
+    private string cMedName = "";
+    private string cMedDose = "10mg";
+    private MedicineCategory cMedCategory = MedicineCategory.Pill;
+    private decimal cMedStock = 30;
+    private int cMedIntakesPerDay = 1;
+
+    private async Task AddChronicCondition()
+    {
+        if (string.IsNullOrWhiteSpace(newConditionName))
+        {
+            Ui.Warning("Please enter the name of your chronic disease.", "Missing Disease Name");
+            return;
+        }
+
+        await StockService.AddChronicConditionAsync(newConditionName, newConditionDate, newConditionNotes);
+        var addedName = newConditionName.Trim();
+        newConditionName = "";
+        newConditionNotes = "";
+        showAddCondition = false;
+        chronicList = await StockService.GetChronicConditionsWithMedsAsync();
+        Ui.Success($"{addedName} has been added to your chronic conditions table.", "Disease Saved");
+    }
+
+    private void ToggleAddChronicMed(Guid conditionId)
+    {
+        addingMedForConditionId = addingMedForConditionId == conditionId ? null : conditionId;
+        cMedName = "";
+    }
+
+    private async Task SaveChronicMedicine()
+    {
+        if (!addingMedForConditionId.HasValue || string.IsNullOrWhiteSpace(cMedName))
+        {
+            Ui.Warning("Please enter a medicine name.", "Missing Name");
+            return;
+        }
+
+        decimal amountPerIntake = cMedCategory == MedicineCategory.Syrup ? 5 : 1;
+        await StockService.AddMedicineWithTypeAsync(
+            cMedName, cMedDose, cMedCategory, DateTime.Today.AddYears(2),
+            cMedStock, cMedIntakesPerDay, amountPerIntake, durationDays: 0,
+            lowThreshold: 5, doctorName: "Ongoing Care", instructions: "Take as prescribed for chronic condition",
+            isChronic: true, chronicConditionId: addingMedForConditionId.Value);
+
+        var savedName = cMedName.Trim();
+        addingMedForConditionId = null;
+        chronicList = await StockService.GetChronicConditionsWithMedsAsync();
+        Ui.Success($"{savedName} (∞ Infinite duration) was added to Stock & linked to your condition!", "Chronic Med Added");
+    }
+
+    private async Task DeleteChronicCondition(ChronicCondition condition)
+    {
+        bool ok = await Ui.ConfirmDeleteAsync(
+            $"Delete {condition.ConditionName}?",
+            $"Remove {condition.ConditionName} from your chronic diseases list? Any linked medicines will remain safely in your Stock.");
+        if (!ok) return;
+
+        await StockService.DeleteChronicConditionAsync(condition.Id);
+        chronicList = await StockService.GetChronicConditionsWithMedsAsync();
+        Ui.Success($"{condition.ConditionName} was removed from your list.", "Condition Removed");
+    }
+}

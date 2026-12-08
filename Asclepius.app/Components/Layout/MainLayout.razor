@@ -1,6 +1,12 @@
 ﻿@inherits LayoutComponentBase
+@implements IDisposable
 @using Asclepius.App.Services
 @inject IAuthService AuthService
+@inject UserSettingsService SettingsService
+@inject NavigationManager NavManager
+
+<GlobalFeedback />
+
 <div class="page">
     <div class="sidebar">
         <NavMenu />
@@ -10,7 +16,22 @@
         <div class="top-row px-4">
             @if (AuthService.IsLoggedIn)
             {
-                <span class="small text-muted fw-semibold">👤 @AuthService.CurrentUsername</span>
+                <button type="button"
+                        class="btn btn-light btn-sm border d-flex align-items-center gap-2 rounded-pill px-3 py-1 shadow-sm"
+                        title="Open Profile & Settings"
+                        @onclick='() => NavManager.NavigateTo("/profile")'>
+                    <span>👤</span>
+                    <span class="fw-semibold text-dark">@GetDisplayLabel()</span>
+                    <span class="text-muted" style="font-size: 11px;">⚙️</span>
+                </button>
+            }
+            else
+            {
+                <button type="button"
+                        class="btn btn-outline-primary btn-sm rounded-pill px-3 py-1"
+                        @onclick='() => NavManager.NavigateTo("/")'>
+                    Sign In
+                </button>
             }
         </div>
 
@@ -19,10 +40,40 @@
         </article>
     </main>
 </div>
+
 @code {
     protected override async Task OnInitializedAsync()
     {
-        AuthService.OnAuthStateChanged += StateHasChanged;
+        AuthService.OnAuthStateChanged += HandleRefresh;
+        SettingsService.OnSettingsChanged += HandleRefresh;
+
         await AuthService.InitializeAsync();
+        if (AuthService.IsLoggedIn)
+        {
+            await SettingsService.LoadAsync();
+        }
+    }
+
+    private void HandleRefresh()
+    {
+        _ = InvokeAsync(async () =>
+        {
+            if (AuthService.IsLoggedIn)
+                await SettingsService.LoadAsync();
+            StateHasChanged();
+        });
+    }
+
+    private string GetDisplayLabel()
+    {
+        return !string.IsNullOrWhiteSpace(SettingsService.Current.DisplayName)
+            ? SettingsService.Current.DisplayName
+            : (AuthService.CurrentUsername ?? "Profile");
+    }
+
+    public void Dispose()
+    {
+        AuthService.OnAuthStateChanged -= HandleRefresh;
+        SettingsService.OnSettingsChanged -= HandleRefresh;
     }
 }

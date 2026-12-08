@@ -8,6 +8,7 @@ public class MedicineStockView
     public Medicine Medicine { get; set; } = new();
     public MedicineType TypeInfo { get; set; } = new();
     public Prescription? Prescription { get; set; }
+    public ChronicCondition? ChronicCondition { get; set; }
 
     // Today's DoseLogs so the segmented green bar knows which parts are already Taken!
     public List<DoseLog> TodayLogs { get; set; } = new();
@@ -23,6 +24,11 @@ public class MedicineStockView
     public string StockDisplay => TypeInfo.FormatStock(Medicine.StockQuantity);
     public bool IsLowStock => CurrentStock <= Medicine.LowStockThreshold;
     public bool IsExpired => TypeInfo.ExpireDate.Date < DateTime.Today;
+}
+public class ChronicConditionView
+{
+    public ChronicCondition Condition { get; set; } = new();
+    public List<MedicineStockView> LinkedMedicines { get; set; } = new();
 }
 
 public class WebArchiveUploadDto
@@ -53,6 +59,7 @@ public class StockIntakeService
         var syrups = await db.Table<Syrup>().ToListAsync();
         var creams = await db.Table<Cream>().ToListAsync();
         var prescriptions = await db.Table<Prescription>().Where(p => !p.IsDeleted).ToListAsync();
+        var conditions = await db.Table<ChronicCondition>().Where(c => !c.IsDeleted).ToListAsync();
 
         var todayStartUtc = DateTime.Today.ToUniversalTime();
         var tomorrowStartUtc = DateTime.Today.AddDays(1).ToUniversalTime();
@@ -74,6 +81,9 @@ public class StockIntakeService
                 MedicineCategory.Cream => (MedicineType?)creams.FirstOrDefault(c => c.MId == med.MedicineTypeId) ?? baseType,
                 _ => baseType ?? new MedicineType { MedicineName = med.Name }
             };
+            var condition = med.ChronicConditionId.HasValue
+                ? conditions.FirstOrDefault(c => c.Id == med.ChronicConditionId.Value)
+                : null;
 
             var rx = med.PrescriptionId.HasValue
                 ? prescriptions.FirstOrDefault(p => p.Id == med.PrescriptionId.Value)
@@ -95,7 +105,9 @@ public class StockIntakeService
                 TypeInfo = resolvedType,
                 Prescription = rx,
                 TodayLogs = medLogsToday,
+                ChronicCondition = condition,
                 TakenTodayCount = takenSinceReset
+
             });
         }
 
@@ -113,13 +125,15 @@ public class StockIntakeService
         int durationDays,
         decimal lowThreshold,
         string doctorName,
-        string instructions)
+        string instructions,
+        bool isChronic = false,
+        Guid? chronicConditionId = null)
     {
         var db = await _database.GetAsync();
         int safeIntakes = Math.Max(1, intakesPerDay);
-        int safeDays = Math.Max(1, durationDays);
+        int safeDays = isChronic ? 0 : Math.Max(1, durationDays);
         decimal safeAmount = Math.Max(0.5m, amountPerIntake);
-        decimal prescribedTotal = safeIntakes * safeDays * safeAmount;
+        decimal prescribedTotal = isChronic ? 0 : (safeIntakes * safeDays * safeAmount);
 
         string unit = category switch
         {
@@ -194,12 +208,14 @@ public class StockIntakeService
             {
                 MedicineTypeId = typeId,
                 PrescriptionId = rx.Id,
+                ChronicConditionId = chronicConditionId,
+                IsChronic = isChronic || chronicConditionId.HasValue, // Chronic meds always have ∞ duration!
                 Name = name.Trim(),
                 Form = category.ToString(),
                 Dosage = dosageDisplay,
                 Instructions = instructions,
                 StartDate = DateTime.Today,
-                EndDate = DateTime.Today.AddDays(safeDays),
+                EndDate = (isChronic || chronicConditionId.HasValue) ? null : DateTime.Today.AddDays(safeDays),
                 StockQuantity = initialStock,
                 LowStockThreshold = lowThreshold,
                 DoseAmount = safeAmount,
@@ -261,7 +277,10 @@ public class StockIntakeService
             }
 
             med.StockQuantity = currentLeft;
-            med.PrescribedRemaining = Math.Max(0, med.PrescribedRemaining - med.DoseAmount);
+            if (!med.IsChronic)
+            {
+                med.PrescribedRemaining = Math.Max(0, med.PrescribedRemaining - med.DoseAmount);
+            }
             med.Touch();
             conn.Update(med);
 
@@ -500,6 +519,77 @@ public class StockIntakeService
         catch (Exception ex)
         {
             return $"Reset error: {ex.Message}";
+        }
+    }
+    // 8. CHRONIC CONDITIONS & INFINITE MEDICINES
+    public async Task<List<ChronicCondition>> GetAllChronicConditionsAsync()
+    {
+        var db = await _database.GetAsync();
+        return await db.Table<ChronicCondition>()
+            .Where(c => !c.IsDeleted)
+            .OrderBy(c => c.ConditionName)
+            .ToListAsync();
+    }
+
+    public async Task<List<ChronicConditionView>> GetChronicConditionsWithMedsAsync()
+    {
+        var conditions = await GetAllChronicConditionsAsync();
+        var allStock = await GetStockListAsync();
+
+        return conditions.Select(c => new ChronicConditionView
+        {
+            Condition = c,
+            LinkedMedicines = allStock.Where(s => s.Medicine.ChronicConditionId == c.Id).ToList()
+        }).ToList();
+    }
+
+    public async Task<ChronicCondition> AddChronicConditionAsync(string name, DateTime? diagnosedDate, string? notes)
+    {
+        var db = await _database.GetAsync();
+        var item = new ChronicCondition
+        {
+            ConditionName = name.Trim(),
+            DiagnosedDate = diagnosedDate,
+            Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim()
+        };
+        item.Touch();
+        await db.InsertAsync(item);
+        return item;
+    }
+
+    public async Task LinkExistingMedicineToChronicAsync(Guid medicineId, Guid conditionId)
+    {
+        var db = await _database.GetAsync();
+        var med = await db.FindAsync<Medicine>(medicineId);
+        if (med == null) return;
+
+        med.ChronicConditionId = conditionId;
+        med.IsChronic = true;
+        med.EndDate = null; // Duration = Infinity!
+        med.DurationDays = 0;
+        med.Touch();
+        await db.UpdateAsync(med);
+    }
+
+    public async Task DeleteChronicConditionAsync(Guid conditionId)
+    {
+        var db = await _database.GetAsync();
+        var condition = await db.FindAsync<ChronicCondition>(conditionId);
+        if (condition == null) return;
+
+        condition.IsDeleted = true;
+        condition.Touch();
+        await db.UpdateAsync(condition);
+
+        // Unlink associated medicines safely (keeping their stock & reminders working)
+        var linkedMeds = await db.Table<Medicine>()
+            .Where(m => !m.IsDeleted && m.ChronicConditionId == conditionId)
+            .ToListAsync();
+        foreach (var med in linkedMeds)
+        {
+            med.ChronicConditionId = null;
+            med.Touch();
+            await db.UpdateAsync(med);
         }
     }
 }
