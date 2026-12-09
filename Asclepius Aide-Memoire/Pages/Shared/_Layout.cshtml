@@ -1,0 +1,34 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>@ViewData["Title"] - Asclepius Web Portal</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+    <style>
+        body, h1, h2, h3, h4, h5, h6, button, input, select, textarea, .btn, .card, .badge {
+            font-family: "Franklin Gothic Medium Cond", "Franklin Gothic Medium", "Arial Narrow", sans-serif !important;
+        }
+        body { background-color: #f1f5f9; }
+        .navbar-medical { background: linear-gradient(90deg, #0f172a, #0369a1); }
+        .card { border-radius: 16px; border: 1px solid rgba(15,23,42,0.06); }
+    </style>
+</head>
+<body>
+    <nav class="navbar navbar-expand-lg navbar-dark navbar-medical shadow-sm mb-4">
+        <div class="container">
+            <a class="navbar-brand fw-bold" href="/Portal/Index">⚕️ Asclepius Web Portal</a>
+            @if (User.Identity?.IsAuthenticated == true)
+            {
+                <div class="d-flex align-items-center gap-2">
+                    <a class="btn btn-outline-light btn-sm" href="/Portal/Index">📋 Clients / Archive</a>
+                    <a class="btn btn-light btn-sm" href="/Portal/Settings">👤 @User.Identity.Name ⚙️</a>
+                </div>
+            }
+        </div>
+    </nav>
+    <div class="container pb-5">
+        @RenderBody()
+    </div>
+</body>
+</html>

@@ -1,0 +1,57 @@
+﻿@page
+@model Asclepius_Aide_Memoire.Pages.Portal.SettingsModel
+@{
+    Layout = "_Layout";
+    ViewData["Title"] = "Web User Settings";
+}
+
+<div class="row justify-content-center">
+    <div class="col-md-6">
+        <h3 class="fw-bold mb-3">👤 Web User Settings</h3>
+
+        @if (!string.IsNullOrEmpty(Model.SuccessMsg))
+        {
+            <div class="alert alert-success small">@Model.SuccessMsg</div>
+        }
+        @if (!string.IsNullOrEmpty(Model.ErrorMsg))
+        {
+            <div class="alert alert-danger small">@Model.ErrorMsg</div>
+        }
+
+        <!-- PROFILE INFO -->
+        <div class="card shadow-sm p-3 mb-3">
+            <h5 class="fw-bold">Account Details</h5>
+            <p class="small text-muted mb-2">Role: <span class="badge bg-primary text-uppercase">@Model.RoleName</span></p>
+            <form method="post" asp-page-handler="UpdateProfile">
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold">Username</label>
+                    <input name="Username" value="@Model.CurrentUsername" class="form-control form-control-sm" required />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">Email</label>
+                    <input name="Email" type="email" value="@Model.CurrentEmail" class="form-control form-control-sm" required />
+                </div>
+                <button type="submit" class="btn btn-primary btn-sm w-100">Save Profile</button>
+            </form>
+        </div>
+
+        <!-- CHANGE PASSWORD -->
+        <div class="card shadow-sm p-3 mb-3">
+            <h5 class="fw-bold">🔑 Change Password</h5>
+            <form method="post" asp-page-handler="ChangePassword">
+                <div class="mb-2">
+                    <input name="CurrentPassword" type="password" class="form-control form-control-sm" placeholder="Current Password" required />
+                </div>
+                <div class="mb-3">
+                    <input name="NewPassword" type="password" class="form-control form-control-sm" placeholder="New Password (min 6 chars)" required />
+                </div>
+                <button type="submit" class="btn btn-outline-primary btn-sm w-100">Update Password</button>
+            </form>
+        </div>
+
+        <!-- LOGOUT -->
+        <form method="post" asp-page-handler="Logout">
+            <button type="submit" class="btn btn-outline-danger w-100">🚪 Log Out of Web Portal</button>
+        </form>
+    </div>
+</div>

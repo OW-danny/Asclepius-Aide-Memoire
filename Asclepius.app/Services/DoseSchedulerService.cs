@@ -50,11 +50,13 @@ public class DoseSchedulerService
 {
     private readonly AppDatabase _database;
     private readonly NotificationService _notifications;
+    private readonly IAuthService _auth;
 
-    public DoseSchedulerService(AppDatabase database, NotificationService notifications)
+    public DoseSchedulerService(AppDatabase database, NotificationService notifications, IAuthService auth)
     {
         _database = database;
         _notifications = notifications;
+        _auth = auth;
     }
 
     private static int DayToBit(DayOfWeek day) => day switch
@@ -98,6 +100,7 @@ public class DoseSchedulerService
                 MedicineId = medicineId,
                 TimeOfDay = timeOfDay,
                 DaysOfWeek = daysOfWeek,
+                OwnerUserId = med.OwnerUserId ?? _auth.CurrentUserId,
                 IsEnabled = true
             };
             rule.Touch();
@@ -145,6 +148,7 @@ public class DoseSchedulerService
                 MedicineId = medicineId,
                 TimeOfDay = time,
                 DaysOfWeek = daysOfWeek,
+                OwnerUserId = med.OwnerUserId ?? _auth.CurrentUserId,
                 IsEnabled = true
             };
             rule.Touch();
@@ -214,6 +218,7 @@ public class DoseSchedulerService
                         MedicineName = med.Name,
                         Dosage = med.Dosage,
                         ScheduledAt = scheduledUtc,
+                        OwnerUserId = med.OwnerUserId ?? _auth.CurrentUserId,
                         Status = DoseStatus.Pending
                     };
                     newLog.Touch();
@@ -232,7 +237,9 @@ public class DoseSchedulerService
         await SyncPendingDosesAndAlarmsAsync();
 
         var db = await _database.GetAsync();
+        var uid = _auth.CurrentUserId;
         var meds = (await db.Table<Medicine>().Where(m => !m.IsDeleted).ToListAsync())
+            .Where(m => uid.HasValue && m.OwnerUserId == uid.Value)
             .ToDictionary(m => m.Id);
 
         var activeReminderIds = (await db.Table<Reminder>().Where(r => !r.IsDeleted).ToListAsync())
@@ -279,7 +286,9 @@ public class DoseSchedulerService
     public async Task<List<ReminderManagerView>> GetReminderManagersAsync()
     {
         var db = await _database.GetAsync();
+        var uid = _auth.CurrentUserId;
         var meds = (await db.Table<Medicine>().Where(m => !m.IsDeleted).ToListAsync())
+            .Where(m => uid.HasValue && m.OwnerUserId == uid.Value)
             .ToDictionary(m => m.Id);
         var rules = await db.Table<Reminder>().Where(r => !r.IsDeleted).ToListAsync();
 

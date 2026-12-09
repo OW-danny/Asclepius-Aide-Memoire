@@ -1,0 +1,102 @@
+﻿@page
+@model Asclepius_Aide_Memoire.Pages.Portal.IndexModel
+@{
+    Layout = "_Layout";
+    ViewData["Title"] = "Portal Dashboard";
+}
+
+@if (!string.IsNullOrEmpty(Model.StatusMessage))
+{
+    <div class="alert alert-info small">@Model.StatusMessage</div>
+}
+
+@if (Model.IsProfessional)
+{
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h3 class="fw-bold mb-0">👥 My Clients</h3>
+            <span class="badge bg-primary text-uppercase">@Model.RoleName Portal (Web Only)</span>
+        </div>
+    </div>
+
+    <!-- LINK A NEW CLIENT BY EMAIL -->
+    <div class="card shadow-sm p-3 mb-4">
+        <form method="post" asp-page-handler="AddClient" class="row g-2 align-items-end">
+            <div class="col-md-8">
+                <label class="form-label small fw-semibold mb-1">Add / Link Client by Email Address</label>
+                <input name="ClientEmail" type="email" class="form-control form-control-sm" placeholder="e.g. student@gmail.com" required />
+            </div>
+            <div class="col-md-4">
+                <button type="submit" class="btn btn-success btn-sm w-100">+ Add Client to List</button>
+            </div>
+        </form>
+    </div>
+
+    <!-- LIST OF CLIENTS -->
+    @if (Model.Clients.Count == 0)
+    {
+        <div class="card shadow-sm p-4 text-center text-muted">
+            No clients linked yet. Enter your patient's email above to add them to your list!
+        </div>
+    }
+    else
+    {
+        <div class="row g-3">
+            @foreach (var client in Model.Clients)
+            {
+                <div class="col-md-6">
+                    <div class="card shadow-sm p-3">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <h5 class="fw-bold mb-0">👤 @client.UserName</h5>
+                                <small class="text-muted">@client.Email</small>
+                            </div>
+                            <a href="/Portal/ClientDetails?clientId=@client.Id" class="btn btn-primary btn-sm">
+                                @(Model.RoleName == "caretaker" ? "View Archive & Push Meds →" : "View Archive →")
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+}
+else
+{
+    <!-- PATIENT READ-ONLY ARCHIVE VIEW -->
+    <h3 class="fw-bold mb-1">📜 My Old Medicine Archive (Read-Only)</h3>
+    <p class="text-muted small mb-3">Permanent history of medicines uploaded from your mobile app.</p>
+
+    @if (Model.OwnArchives.Count == 0)
+    {
+        <div class="card shadow-sm p-4 text-center text-muted">
+            No archived medicines yet. When you finish a medicine on your mobile app, upload it to see it here!
+        </div>
+    }
+    else
+    {
+        <div class="card shadow-sm p-3">
+            <table class="table table-sm align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Medicine</th>
+                        <th>Date Started</th>
+                        <th>Date Finished</th>
+                        <th>Effect / Outcome Note</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var item in Model.OwnArchives)
+                    {
+                        <tr>
+                            <td class="fw-bold">@item.MedicineName</td>
+                            <td>@item.DateOfUse.ToString("yyyy-MM-dd")</td>
+                            <td>@item.DateFinished.ToString("yyyy-MM-dd")</td>
+                            <td>@item.Note</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+}

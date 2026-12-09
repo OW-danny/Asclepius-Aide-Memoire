@@ -1,0 +1,87 @@
+﻿@implements IDisposable
+@using Asclepius.App.Services
+@inject UiFeedbackService Ui
+
+<!-- 1. FLOATING DISAPPEARING MESSAGE BAR -->
+@if (Ui.IsToastVisible)
+{
+    <div class="global-toast-wrapper">
+        <div @key="Ui.ToastVersion" class="global-toast-card @GetToastClass()">
+            <div style="font-size: 1.35rem; line-height: 1;">@GetToastIcon()</div>
+            <div class="flex-fill">
+                <div class="fw-bold" style="font-size: 14px; color: #0f172a;">@Ui.ToastTitle</div>
+                <div class="text-muted" style="font-size: 13px; line-height: 1.35;">@Ui.ToastMessage</div>
+            </div>
+            <button type="button"
+                    class="btn-close"
+                    style="font-size: 0.7rem;"
+                    aria-label="Close"
+                    @onclick="Ui.DismissToast"></button>
+
+            <div class="global-toast-bar" style="animation-duration: @(Ui.ToastSeconds)s;"></div>
+        </div>
+    </div>
+}
+
+<!-- 2. GLOBAL DELETE WARNING CONFIRMATION DIALOG -->
+@if (Ui.IsConfirmVisible)
+{
+    <div style="position: fixed; inset: 0; background: rgba(15, 23, 42, 0.55); z-index: 2100; display: flex; align-items: center; justify-content: center; padding: 16px;">
+        <div class="card shadow-lg border-0 w-100" style="max-width: 390px; border-top: 5px solid #ef4444 !important;">
+            <div class="card-body p-4">
+                <div class="d-flex align-items-center gap-2 mb-2">
+                    <span style="font-size: 1.6rem;">⚠️</span>
+                    <h5 class="fw-bold text-danger mb-0">@Ui.ConfirmTitle</h5>
+                </div>
+                <p class="text-muted mb-4" style="font-size: 14px; line-height: 1.45;">
+                    @Ui.ConfirmMessage
+                </p>
+                <div class="d-flex gap-2">
+                    <button type="button"
+                            class="btn btn-outline-secondary flex-fill"
+                            @onclick="() => Ui.ResolveConfirm(false)">
+                        Cancel
+                    </button>
+                    <button type="button"
+                            class="btn btn-danger flex-fill"
+                            @onclick="() => Ui.ResolveConfirm(true)">
+                        @Ui.ConfirmButtonText
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    protected override void OnInitialized()
+    {
+        Ui.OnChange += HandleStateChanged;
+    }
+
+    private void HandleStateChanged()
+    {
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        Ui.OnChange -= HandleStateChanged;
+    }
+
+    private string GetToastClass() => Ui.CurrentToastType switch
+    {
+        ToastType.Warning => "toast-warning",
+        ToastType.Error => "toast-error",
+        ToastType.Info => "toast-info",
+        _ => "toast-success"
+    };
+
+    private string GetToastIcon() => Ui.CurrentToastType switch
+    {
+        ToastType.Warning => "⚠️",
+        ToastType.Error => "❌",
+        ToastType.Info => "ℹ️",
+        _ => "✅"
+    };
+}
