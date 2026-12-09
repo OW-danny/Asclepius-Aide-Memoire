@@ -43,6 +43,8 @@ public abstract class SyncEntity
         UpdatedAt = DateTime.UtcNow;
         IsDirty = true;
     }
+    // App-only column: isolates multiple accounts on the same device (never synced to server)
+    [Indexed] public Guid? OwnerUserId { get; set; }
 }
 
 public class Prescription : SyncEntity
@@ -116,12 +118,21 @@ public class WebArchiveOutbox
     public DateTime DateFinished { get; set; }
     public string Note { get; set; } = "";
     public bool IsUploadedToServer { get; set; }
+    public string ClientEmail { get; set; } = "";
+}
+public class ChronicCondition : SyncEntity
+{
+    [NotNull, MaxLength(150)] public string ConditionName { get; set; } = "";
+    public DateTime? DiagnosedDate { get; set; }
+    public string? Notes { get; set; }
 }
 
 public class Medicine : SyncEntity
 {
     [Indexed] public Guid MedicineTypeId { get; set; }                   // FK -> MedicineType (mId)
     [Indexed] public Guid? PrescriptionId { get; set; }                  // FK -> Prescription
+    [Indexed] public Guid? ChronicConditionId { get; set; }  // FK -> ChronicCondition
+    public bool IsChronic { get; set; } = false;             // true = ∞ Infinite Duration!
 
     [NotNull, MaxLength(Limits.MedicineName)] public string Name { get; set; } = "";
     [MaxLength(Limits.Form)] public string? Form { get; set; }           // "Pill", "Syrup", "Cream"
@@ -245,6 +256,8 @@ public class MedicineDto
 {
     [JsonPropertyName("id")] public Guid Id { get; set; }
     [JsonPropertyName("prescription_id")] public Guid? PrescriptionId { get; set; }
+    [JsonPropertyName("chronic_condition_id")] public Guid? ChronicConditionId { get; set; }
+    [JsonPropertyName("is_chronic")] public bool IsChronic { get; set; }
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     [JsonPropertyName("form")] public string? Form { get; set; }
     [JsonPropertyName("dosage")] public string? Dosage { get; set; }
@@ -552,6 +565,7 @@ public class AppDatabase
             await db.CreateTableAsync<Syrup>();
             await db.CreateTableAsync<Cream>();
             await db.CreateTableAsync<WebArchiveOutbox>();
+            await db.CreateTableAsync<ChronicCondition>();
 
 
             await db.InsertOrReplaceAsync(
@@ -574,6 +588,7 @@ public class AppDatabase
         await db.DeleteAllAsync<Reminder>();
         await db.DeleteAllAsync<Medicine>();
         await db.DeleteAllAsync<Prescription>();
+        await db.DeleteAllAsync<ChronicCondition>();
         if (clearLocalAccounts)
             await db.DeleteAllAsync<LocalAccount>();
 

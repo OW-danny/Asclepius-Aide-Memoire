@@ -1,10 +1,10 @@
 ﻿@page "/reminders"
-@implements IDisposable
 @using MedReminder.Data
 @using Asclepius.App.Services
 @inject DoseSchedulerService Scheduler
 @inject StockIntakeService StockService
 @inject NotificationService NotificationService
+@inject UiFeedbackService Ui
 
 <div class="container py-3" style="max-width: 520px;">
     <div class="d-flex justify-content-between align-items-center mb-3">
@@ -16,15 +16,6 @@
             @(showAddForm ? "Close" : "+ Set Reminder")
         </button>
     </div>
-
-    <!-- 5-SECOND FLEETING BANNER WITH BLUE COUNTDOWN LINE -->
-    @if (!string.IsNullOrEmpty(bannerMessage))
-    {
-        <div @key="bannerVersion" class="alert @(isWarning ? "alert-warning" : "alert-success") small toast-alert">
-            @bannerMessage
-            <div class="toast-progress-bar-5s"></div>
-        </div>
-    }
 
     <!-- SET REMINDER GENERATOR -->
     @if (showAddForm)
@@ -39,7 +30,6 @@
                 }
                 else
                 {
-                    <!-- Top Header: Set Reminder | Drug Name & Dose -->
                     <div class="row g-2 align-items-center mb-3">
                         <div class="col-5">
                             <h6 class="fw-bold mb-0">⏰ Set Reminder</h6>
@@ -57,7 +47,6 @@
                         </div>
                     </div>
 
-                    <!-- Per day intake | Time Apart (e.g. 24/5) -->
                     <div class="row g-2 mb-3">
                         <div class="col-5">
                             <label class="form-label small fw-semibold">Per day intake</label>
@@ -73,7 +62,6 @@
                         </div>
                     </div>
 
-                    <!-- Dynamic 1st, 2nd, 3rd... Time Slots -->
                     <div class="mb-3">
                         <label class="form-label small fw-semibold">Daily Alarm Times (auto-filled from 1st, click any to edit)</label>
                         @for (int i = 0; i < timeSlots.Count; i++)
@@ -93,7 +81,6 @@
                         }
                     </div>
 
-                    <!-- Repeat Days -->
                     <div class="mb-3">
                         <label class="form-label small fw-semibold d-block">Repeat On</label>
                         <div class="d-flex flex-wrap gap-1">
@@ -154,7 +141,7 @@
 
                     <div class="d-flex gap-2 mt-2">
                         <button type="button" class="btn btn-success btn-sm flex-fill" @onclick="() => HandleTake(item.Log.Id)">✓ Taken</button>
-                        <button type="button" class="btn btn-warning btn-sm" @onclick="() => HandleSnooze(item.Log.Id)">💤 15m</button>
+                        <button type="button" class="btn btn-warning btn-sm" @onclick="() => HandleSnooze(item.Log.Id)">💤 @(item.SnoozeMinutes)m</button>
                         <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => HandleSkip(item.Log.Id)">⏭️ Skip</button>
                     </div>
                 </div>
@@ -212,7 +199,7 @@
         {
             <div class="card shadow-sm border-primary mb-3" style="border-width: 1.5px !important;">
                 <div class="card-body">
-                    <!-- Header: Reminder #{Drug name} + Days Badge with Edit Days button -->
+                    <!-- Header: Reminder #{Drug name} + Days Badge with Edit Days -->
                     <div class="d-flex justify-content-between align-items-center mb-2">
                         <h6 class="fw-bold text-primary mb-0">
                             Reminder #@mgr.MedicineName
@@ -233,6 +220,7 @@
                             </button>
                         </div>
                     </div>
+
                     <!-- INLINE EDIT DAYS PANEL -->
                     @if (editingDaysMedId == mgr.MedicineId)
                     {
@@ -262,6 +250,7 @@
                             <div class="fw-semibold text-warning-emphasis mb-1" style="font-size: 12px;">
                                 List of intake
                             </div>
+
                             @foreach (var rule in mgr.Rules)
                             {
                                 @if (editingRuleId == rule.ReminderId)
@@ -293,6 +282,7 @@
                                     </div>
                                 }
                             }
+
                             <!-- SNOOZE TIME SETTING FOR THIS MEDICINE (Default: 15 min) -->
                             @if (editingSnoozeMedId == mgr.MedicineId)
                             {
@@ -411,10 +401,11 @@
     private Guid? editingRuleId;
     private TimeOnly editingRuleTime = new(8, 0);
 
-    private string bannerMessage = "";
-    private bool isWarning = false;
-    private int bannerVersion = 0;
-    private CancellationTokenSource? _bannerCts;
+    private Guid? editingSnoozeMedId;
+    private int editingSnoozeMinutes = 15;
+
+    private Guid? editingDaysMedId;
+    private int editingDaysMask = 127;
 
     private readonly (string Label, int Bit)[] weekDays = new[]
     {
@@ -442,40 +433,6 @@
         availableMedicines = await StockService.GetStockListAsync();
         doses = await Scheduler.GetUpcomingAndDueDosesAsync();
         managers = await Scheduler.GetReminderManagersAsync();
-    }
-
-    private void ShowBanner(string message, bool warning = false)
-    {
-        _bannerCts?.Cancel();
-        _bannerCts?.Dispose();
-        _bannerCts = new CancellationTokenSource();
-        var token = _bannerCts.Token;
-
-        bannerMessage = message;
-        isWarning = warning;
-        bannerVersion++;
-
-        _ = AutoHideBannerAsync(token);
-    }
-
-    private async Task AutoHideBannerAsync(CancellationToken token)
-    {
-        try
-        {
-            await Task.Delay(TimeSpan.FromSeconds(5), token);
-            await InvokeAsync(() =>
-            {
-                bannerMessage = "";
-                StateHasChanged();
-            });
-        }
-        catch (TaskCanceledException) { }
-    }
-
-    public void Dispose()
-    {
-        _bannerCts?.Cancel();
-        _bannerCts?.Dispose();
     }
 
     private void OnMedicineChanged()
@@ -557,15 +514,16 @@
     {
         if (!Guid.TryParse(selectedMedicineId, out var medId))
         {
-            ShowBanner("Please choose a drug first.", warning: true);
+            Ui.Warning("Please pick a medicine from the dropdown before generating alarms.", "No Medicine Selected");
             return;
         }
 
+        var medName = availableMedicines.FirstOrDefault(m => m.Medicine.Id == medId)?.TypeInfo.MedicineName ?? "your medicine";
         var times = timeSlots.Select(s => s.Time.ToTimeSpan()).ToList();
         await Scheduler.GenerateDailyAlarmsAsync(medId, times, selectedDaysBitmask);
 
         showAddForm = false;
-        ShowBanner($"Generated {times.Count} daily alarms under 1 alarm manager!");
+        Ui.Success($"All set! {times.Count} daily alarm(s) are now active for {medName}.", "Alarms Scheduled");
         await LoadAll();
     }
 
@@ -579,14 +537,9 @@
     {
         await Scheduler.UpdateSingleReminderTimeAsync(reminderId, editingRuleTime.ToTimeSpan());
         editingRuleId = null;
-        ShowBanner($"Reminder time updated to {editingRuleTime:HH:mm}!");
+        Ui.Success($"Your reminder time has been updated to {editingRuleTime:HH:mm}.", "Time Updated");
         await LoadAll();
     }
-    private Guid? editingSnoozeMedId;
-    private int editingSnoozeMinutes = 15;
-
-    private Guid? editingDaysMedId;
-    private int editingDaysMask = 127;
 
     private void StartEditSnooze(ReminderManagerView mgr)
     {
@@ -598,7 +551,7 @@
     {
         await Scheduler.UpdateMedicineSnoozeMinutesAsync(medicineId, editingSnoozeMinutes);
         editingSnoozeMedId = null;
-        ShowBanner($"Snooze time set to {Math.Clamp(editingSnoozeMinutes, 1, 240)} min!");
+        Ui.Success($"Snooze time updated to {Math.Clamp(editingSnoozeMinutes, 1, 240)} min.", "Snooze Updated");
         await LoadAll();
     }
 
@@ -623,21 +576,27 @@
     {
         await Scheduler.UpdateMedicineDaysAsync(medicineId, editingDaysMask);
         editingDaysMedId = null;
-        ShowBanner($"Repeat days updated to {FormatDays(editingDaysMask)}!");
+        Ui.Success($"Repeat days updated to {FormatDays(editingDaysMask)}.", "Schedule Updated");
         await LoadAll();
     }
 
     private async Task HandleManagerSlotTake(Guid medicineId, Guid? doseLogId)
     {
         var res = await StockService.TakeDoseAsync(medicineId, doseLogId);
-        ShowBanner(res.Message, warning: res.LowStockTriggered);
+        if (res.LowStockTriggered)
+            Ui.Warning(res.Message, "Low Supply Warning", 8);
+        else
+            Ui.Success(res.Message, "Dose Logged");
         await LoadAll();
     }
 
     private async Task HandleTake(Guid doseLogId)
     {
         var res = await Scheduler.MarkDoseTakenAsync(doseLogId);
-        ShowBanner(res.Message, warning: res.LowStock);
+        if (res.LowStock)
+            Ui.Warning(res.Message, "Low Supply Warning", 8);
+        else
+            Ui.Success(res.Message, "Great Job!");
         await LoadAll();
     }
 
@@ -645,29 +604,40 @@
     {
         var res = await Scheduler.SnoozeDoseAsync(doseLogId);
         if (res.SnoozeUntilUtc.HasValue)
-            ShowBanner($"Snoozed {res.Minutes}m until {res.SnoozeUntilUtc.Value.ToLocalTime():HH:mm}!");
+            Ui.Info($"Snoozed for {res.Minutes} min. We'll remind you again at {res.SnoozeUntilUtc.Value.ToLocalTime():HH:mm}.", "Reminder Snoozed");
         await LoadAll();
     }
 
     private async Task HandleSkip(Guid doseLogId)
     {
         await Scheduler.SkipDoseAsync(doseLogId);
-        ShowBanner("Dose marked as Skipped.");
+        Ui.Info("Dose marked as skipped. Your stock was not changed.", "Dose Skipped");
         await LoadAll();
     }
 
     private async Task HandleDeleteLog(Guid doseLogId)
     {
+        bool ok = await Ui.ConfirmDeleteAsync(
+            "Delete This Dose Log?",
+            "Are you sure you want to remove this entry from today's completed list? This action cannot be undone.");
+        if (!ok) return;
+
         await Scheduler.DeleteDoseLogAsync(doseLogId);
-        ShowBanner("Log removed.");
+        Ui.Success("That log entry has been removed.", "Log Deleted");
         await LoadAll();
     }
 
     private async Task HandleClearCompleted()
     {
+        bool ok = await Ui.ConfirmDeleteAsync(
+            "Clear All Completed Logs?",
+            $"You are about to remove all {completedDoses.Count} completed/skipped entries from today's view. Do you want to continue?",
+            "Yes, Clear All");
+        if (!ok) return;
+
         await Scheduler.ClearCompletedDosesAsync();
         showCompleted = false;
-        ShowBanner("Cleared all completed/skipped logs!");
+        Ui.Success("Today's completed list has been cleared cleanly.", "List Cleared");
         await LoadAll();
     }
 
@@ -679,15 +649,24 @@
 
     private async Task DeleteManager(Guid medicineId)
     {
+        var medName = managers.FirstOrDefault(m => m.MedicineId == medicineId)?.MedicineName ?? "this medicine";
+        bool ok = await Ui.ConfirmDeleteAsync(
+            $"Delete Alarms for {medName}?",
+            $"This will permanently delete all scheduled alarms and pending reminders for {medName}. Are you sure?");
+        if (!ok) return;
+
         await Scheduler.DeleteMedicineRemindersAsync(medicineId);
-        ShowBanner("Alarm manager and all its alarms deleted.");
+        Ui.Success($"All scheduled alarms for {medName} were deleted.", "Alarms Removed");
         await LoadAll();
     }
 
     private async Task TestAlarm()
     {
         var res = await NotificationService.SendTestAlarmAsync();
-        ShowBanner(res.Message, warning: !res.Ok);
+        if (res.Ok)
+            Ui.Info(res.Message, "Test Alarm Scheduled", 6);
+        else
+            Ui.Warning(res.Message, "Notification Blocked", 7);
     }
 
     private string GetStatusBadgeClass(DoseStatus status) => status switch

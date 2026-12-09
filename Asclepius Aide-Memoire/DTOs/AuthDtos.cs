@@ -51,6 +51,7 @@ namespace Asclepius_Aide_Memoire.DTOs
         public string Message { get; set; } = string.Empty;
         public string? Token { get; set; }
         public string? Username { get; set; }
+        public string? Email { get; set; }
         public string? Role { get; set; }
     }
 }

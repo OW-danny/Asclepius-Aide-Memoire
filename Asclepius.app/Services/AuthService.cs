@@ -1,6 +1,8 @@
-﻿using System.Security.Cryptography;
+﻿using System.Net.Http.Json;
+using System.Security.Cryptography;
+using Microsoft.Maui.Devices;
 using Microsoft.Maui.Storage;
-using MedReminder.Data;      // <-- Matches your AppDatabase.cs namespace!
+using MedReminder.Data;
 using SQLite;
 using Asclepius.App.Models;
 
@@ -11,6 +13,7 @@ public interface IAuthService
     bool IsLoggedIn { get; }
     Guid? CurrentUserId { get; }
     string? CurrentUsername { get; }
+    string? CurrentUserEmail { get; }
     event Action? OnAuthStateChanged;
 
     Task InitializeAsync();
@@ -31,10 +34,12 @@ public class LocalAuthService : IAuthService
     private const string UserIdKey = "asclepius_user_id";
     private const string UsernameKey = "asclepius_username";
     private const string RoleKey = "asclepius_role";
+    private const string EmailKey = "asclepius_user_email";
 
     public bool IsLoggedIn => CurrentUserId.HasValue;
     public Guid? CurrentUserId { get; private set; }
     public string? CurrentUsername { get; private set; }
+    public string? CurrentUserEmail { get; private set; }
 
     public event Action? OnAuthStateChanged;
 
@@ -43,7 +48,11 @@ public class LocalAuthService : IAuthService
         _database = database;
     }
 
-    // Automatically creates LocalAccount table without touching teammate's AppDatabase.cs!
+    private static string GetServerBaseUrl() =>
+        DeviceInfo.Platform == DevicePlatform.Android
+            ? "http://10.0.2.2:5123"
+            : "https://localhost:7131";
+
     private async Task<SQLiteAsyncConnection> GetDbAsync()
     {
         var db = await _database.GetAsync();
@@ -55,15 +64,46 @@ public class LocalAuthService : IAuthService
         return db;
     }
 
+    private static async Task<bool> TrySyncAccountToServerAsync(string username, string email, string password)
+    {
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+            var res = await http.PostAsJsonAsync($"{GetServerBaseUrl()}/api/Auth/register", new
+            {
+                username,
+                email,
+                password,
+                role = "user"
+            });
+            return res.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public async Task InitializeAsync()
     {
         var savedId = await SecureStorage.Default.GetAsync(UserIdKey);
         var savedName = await SecureStorage.Default.GetAsync(UsernameKey);
+        var savedEmail = await SecureStorage.Default.GetAsync(EmailKey);
 
         if (Guid.TryParse(savedId, out var userId) && !string.IsNullOrEmpty(savedName))
         {
+            if (string.IsNullOrEmpty(savedEmail))
+            {
+                var db = await GetDbAsync();
+                var acc = await db.FindAsync<LocalAccount>(userId);
+                savedEmail = acc?.Email;
+                if (!string.IsNullOrEmpty(savedEmail))
+                    await SecureStorage.Default.SetAsync(EmailKey, savedEmail);
+            }
+
             CurrentUserId = userId;
             CurrentUsername = savedName;
+            CurrentUserEmail = savedEmail;
             OnAuthStateChanged?.Invoke();
         }
     }
@@ -98,7 +138,15 @@ public class LocalAuthService : IAuthService
 
         await db.InsertAsync(newAccount);
 
-        return new AuthResponseDto { IsSuccess = true, Message = "Account created successfully! You can now log in." };
+        bool syncedToWeb = await TrySyncAccountToServerAsync(cleanUsername, cleanEmail, dto.Password);
+
+        return new AuthResponseDto
+        {
+            IsSuccess = true,
+            Message = syncedToWeb
+                ? "Account created on your phone and synced to the Web Server!"
+                : "Account created locally (offline). Log in while connected to sync with Web!"
+        };
     }
 
     public async Task<AuthResponseDto> LoginAsync(LoginDto dto)
@@ -111,18 +159,75 @@ public class LocalAuthService : IAuthService
             a.Username.Equals(input, StringComparison.OrdinalIgnoreCase) ||
             a.Email.Equals(input, StringComparison.OrdinalIgnoreCase));
 
+        if (account == null)
+        {
+            try
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+                var serverRes = await http.PostAsJsonAsync($"{GetServerBaseUrl()}/api/Auth/login", new
+                {
+                    usernameOrEmail = input,
+                    password = dto.Password
+                });
+
+                if (serverRes.IsSuccessStatusCode)
+                {
+                    var authData = await serverRes.Content.ReadFromJsonAsync<AuthResponseDto>();
+                    if (authData != null && authData.IsSuccess)
+                    {
+                        var serverRole = authData.Role ?? "user";
+                        if (serverRole.Equals("doctor", StringComparison.OrdinalIgnoreCase) ||
+                            serverRole.Equals("caretaker", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return new AuthResponseDto
+                            {
+                                IsSuccess = false,
+                                Message = "Doctor and Caretaker accounts are web-only. Please sign in on the Web Portal."
+                            };
+                        }
+
+                        var (hash, salt) = PasswordHelper.HashPassword(dto.Password);
+                        account = new LocalAccount
+                        {
+                            Id = Guid.NewGuid(),
+                            Username = authData.Username ?? input,
+                            Email = authData.Email ?? input,
+                            PasswordHash = hash,
+                            Salt = salt,
+                            Role = "user",
+                            DisplayName = authData.Username ?? input
+                        };
+                        await db.InsertAsync(account);
+                    }
+                }
+            }
+            catch { }
+        }
+
         if (account == null || !PasswordHelper.VerifyPassword(dto.Password, account.PasswordHash, account.Salt))
             return new AuthResponseDto { IsSuccess = false, Message = "Invalid username/email or password." };
 
-        if (account.Role.Equals("doctor", StringComparison.OrdinalIgnoreCase))
-            return new AuthResponseDto { IsSuccess = false, Message = "Doctor accounts can only access the read-only web portal." };
+        if (account.Role.Equals("doctor", StringComparison.OrdinalIgnoreCase) ||
+            account.Role.Equals("caretaker", StringComparison.OrdinalIgnoreCase))
+        {
+            return new AuthResponseDto
+            {
+                IsSuccess = false,
+                Message = "Doctor and Caretaker accounts are web-only. Please sign in on the Web Portal."
+            };
+        }
+
+        _ = TrySyncAccountToServerAsync(account.Username, account.Email, dto.Password);
 
         await SecureStorage.Default.SetAsync(UserIdKey, account.Id.ToString());
         await SecureStorage.Default.SetAsync(UsernameKey, account.Username);
         await SecureStorage.Default.SetAsync(RoleKey, account.Role);
+        await SecureStorage.Default.SetAsync(EmailKey, account.Email);
 
         CurrentUserId = account.Id;
         CurrentUsername = account.Username;
+        CurrentUserEmail = account.Email;
+
         await ActivityLogger.LogAsync(db, ActivityAction.Login, "LocalAccount", account.Id, $"User '{account.Username}' logged in.");
         OnAuthStateChanged?.Invoke();
 
@@ -130,6 +235,7 @@ public class LocalAuthService : IAuthService
         {
             IsSuccess = true,
             Username = account.Username,
+            Email = account.Email,
             Role = account.Role,
             Message = "Login successful!"
         };
@@ -181,6 +287,7 @@ public class LocalAuthService : IAuthService
         account.ResetCode = null;
         account.ResetCodeExpiresAt = null;
         await db.UpdateAsync(account);
+
         await ActivityLogger.LogAsync(db, ActivityAction.PasswordChanged, "LocalAccount", account.Id, "Password was updated.");
 
         return new AuthResponseDto { IsSuccess = true, Message = "Password reset successfully! You can now log in." };
@@ -202,6 +309,8 @@ public class LocalAuthService : IAuthService
         account.Salt = newSalt;
         await db.UpdateAsync(account);
 
+        await ActivityLogger.LogAsync(db, ActivityAction.PasswordChanged, "LocalAccount", account.Id, "Password was updated.");
+
         return new AuthResponseDto { IsSuccess = true, Message = "Password updated!" };
     }
 
@@ -220,14 +329,15 @@ public class LocalAuthService : IAuthService
             var db = await GetDbAsync();
             await ActivityLogger.LogAsync(db, ActivityAction.Logout, "LocalAccount", CurrentUserId, $"User '{CurrentUsername}' logged out.");
         }
+
         SecureStorage.Default.Remove(UserIdKey);
         SecureStorage.Default.Remove(UsernameKey);
         SecureStorage.Default.Remove(RoleKey);
+        SecureStorage.Default.Remove(EmailKey);
 
         CurrentUserId = null;
         CurrentUsername = null;
+        CurrentUserEmail = null;
         OnAuthStateChanged?.Invoke();
-
-        await Task.CompletedTask;
     }
 }
