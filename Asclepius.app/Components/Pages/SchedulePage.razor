@@ -1,0 +1,222 @@
+@page "/schedule"
+@using MedReminder.Data
+@using Asclepius.App.Services
+@inject AppDatabase Database
+@inject DoseSchedulerService Scheduler
+
+<div class="container py-3" style="max-width: 520px;">
+
+    <!-- TITLE -->
+    <div class="mb-3">
+        <h3 class="fw-bold mb-0">📅 Schedule</h3>
+        <small class="text-muted">Doses and reminders by day or week</small>
+    </div>
+
+    <!-- DAILY / WEEKLY SWITCH -->
+    <div class="btn-group w-100 mb-2">
+        <button type="button" class="btn btn-sm @(isWeekly ? "btn-outline-primary" : "btn-primary")" @onclick="() => isWeekly = false">Daily</button>
+        <button type="button" class="btn btn-sm @(isWeekly ? "btn-primary" : "btn-outline-primary")" @onclick="() => isWeekly = true">Weekly</button>
+    </div>
+
+    <!-- DATE NAVIGATION -->
+    <div class="d-flex gap-2 mb-2 align-items-center">
+        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => Shift(-1)">◀</button>
+        <input type="date" class="form-control form-control-sm" @bind="selectedDate" />
+        <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => Shift(1)">▶</button>
+        <button type="button" class="btn btn-outline-primary btn-sm text-nowrap" @onclick="GoToday">Today</button>
+    </div>
+
+    <!-- MEDICINE FILTER -->
+    <select class="form-select form-select-sm mb-3" @bind="filterMedId">
+        <option value="">All medicines</option>
+        @foreach (var m in meds)
+        {
+            <option value="@m.Id">@m.Name</option>
+        }
+    </select>
+
+    @if (!isWeekly)
+    {
+        <!-- ================= DAILY VIEW ================= -->
+        var items = GetItems(selectedDate);
+
+        <h6 class="fw-bold text-uppercase text-muted small mb-2">
+            @selectedDate.ToString("dddd, dd MMMM") (@items.Count)
+        </h6>
+
+        @if (items.Count == 0)
+        {
+            <div class="card shadow-sm border-0">
+                <div class="card-body text-center text-muted small py-4">Nothing scheduled for this day.</div>
+            </div>
+        }
+        else
+        {
+            @foreach (var it in items)
+            {
+                <div class="card shadow-sm border-0 mb-2">
+                    <div class="card-body py-2 px-3 d-flex justify-content-between align-items-center">
+                        <div>
+                            <strong class="d-block">@it.Name</strong>
+                            <small class="text-muted">@it.Time.ToString("HH:mm") @(string.IsNullOrEmpty(it.Dosage) ? "" : "• " + it.Dosage)</small>
+                        </div>
+                        <span class="badge @BadgeClass(it.Status)">@StatusText(it.Status)</span>
+                    </div>
+                </div>
+            }
+        }
+    }
+    else
+    {
+        <!-- ================= WEEKLY VIEW ================= -->
+        @foreach (var day in WeekDays)
+        {
+            var items = GetItems(day);
+            bool isToday = day == DateTime.Today;
+            int taken = items.Count(i => i.Status == DoseStatus.Taken);
+
+            <div class="card shadow-sm border-0 mb-2 @(isToday ? "border border-primary" : "")">
+                <div class="card-body py-2 px-3">
+                    <div class="d-flex justify-content-between align-items-center" style="cursor:pointer;" @onclick="() => OpenDay(day)">
+                        <strong class="@(isToday ? "text-primary" : "")">@day.ToString("ddd, dd MMM")</strong>
+                        <small class="text-muted">@taken / @items.Count taken</small>
+                    </div>
+
+                    @if (items.Count == 0)
+                    {
+                        <div class="small text-muted mt-1">Nothing scheduled.</div>
+                    }
+                    @foreach (var it in items)
+                    {
+                        <div class="d-flex justify-content-between align-items-center small border-top py-1 mt-1">
+                            <span><strong>@it.Time.ToString("HH:mm")</strong> @it.Name</span>
+                            <span class="badge @BadgeClass(it.Status)">@StatusText(it.Status)</span>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+    }
+
+    <div class="small text-muted mt-3">
+        <span class="badge bg-light text-dark border">Planned</span> = a reminder time that has no dose record yet.
+    </div>
+</div>
+
+@code {
+    private class ScheduleItem
+    {
+        public DateTime Time { get; set; }
+        public string Name { get; set; } = "";
+        public string Dosage { get; set; } = "";
+        public DoseStatus? Status { get; set; }   // null = Planned
+    }
+
+    private List<DoseLog> logs = new();
+    private List<Reminder> rules = new();
+    private List<Medicine> meds = new();
+
+    private bool isWeekly = false;
+    private DateTime selectedDate = DateTime.Today;
+    private string filterMedId = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Scheduler.SyncPendingDosesAndAlarmsAsync();   // makes sure upcoming doses exist
+        var db = await Database.GetAsync();
+
+        logs = await db.Table<DoseLog>().Where(d => !d.IsDeleted).ToListAsync();
+        rules = await db.Table<Reminder>().Where(r => !r.IsDeleted && r.IsEnabled).ToListAsync();
+        meds = (await db.Table<Medicine>().Where(m => !m.IsDeleted).ToListAsync())
+            .OrderBy(m => m.Name).ToList();
+    }
+
+    // Monday of the selected week, then 7 days
+    private IEnumerable<DateTime> WeekDays
+    {
+        get
+        {
+            var start = selectedDate.Date.AddDays(-(((int)selectedDate.DayOfWeek + 6) % 7));
+            return Enumerable.Range(0, 7).Select(i => start.AddDays(i));
+        }
+    }
+
+    private void Shift(int direction)
+    {
+        selectedDate = selectedDate.AddDays(direction * (isWeekly ? 7 : 1));
+    }
+
+    private void GoToday() => selectedDate = DateTime.Today;
+
+    private void OpenDay(DateTime day)
+    {
+        selectedDate = day;
+        isWeekly = false;
+    }
+
+    // All doses for one day (real DoseLogs + "Planned" rows from reminder rules)
+    private List<ScheduleItem> GetItems(DateTime day)
+    {
+        day = day.Date;
+        var result = new List<ScheduleItem>();
+        Guid? filter = Guid.TryParse(filterMedId, out var g) ? g : null;
+
+        var dayLogs = logs
+            .Where(l => l.ScheduledAt.ToLocalTime().Date == day && (filter == null || l.MedicineId == filter))
+            .ToList();
+
+        foreach (var l in dayLogs)
+        {
+            result.Add(new ScheduleItem
+            {
+                Time = l.ScheduledAt.ToLocalTime(),
+                Name = l.MedicineName,
+                Dosage = l.Dosage,
+                Status = l.Status
+            });
+        }
+
+        // Monday = bit 1 ... Sunday = bit 64 (same as DoseSchedulerService)
+        int bit = 1 << (((int)day.DayOfWeek + 6) % 7);
+
+        foreach (var rule in rules)
+        {
+            if ((rule.DaysOfWeek & bit) == 0) continue;
+            if (filter != null && rule.MedicineId != filter) continue;
+
+            var med = meds.FirstOrDefault(m => m.Id == rule.MedicineId);
+            if (med == null || !med.IsActive) continue;
+            if (day < med.StartDate.Date) continue;
+            if (med.EndDate.HasValue && day > med.EndDate.Value.Date) continue;
+
+            var when = day.Add(rule.TimeOfDay);
+            if (when < DateTime.Now) continue;   // past times without a record are not shown
+
+            bool exists = dayLogs.Any(l => l.ReminderId == rule.Id &&
+                Math.Abs((l.ScheduledAt.ToLocalTime() - when).TotalMinutes) < 2);
+            if (exists) continue;
+
+            result.Add(new ScheduleItem
+            {
+                Time = when,
+                Name = med.Name,
+                Dosage = med.Dosage,
+                Status = null
+            });
+        }
+
+        return result.OrderBy(i => i.Time).ToList();
+    }
+
+    private static string StatusText(DoseStatus? s) => s?.ToString() ?? "Planned";
+
+    private static string BadgeClass(DoseStatus? s) => s switch
+    {
+        DoseStatus.Taken => "bg-success",
+        DoseStatus.Snoozed => "bg-warning text-dark",
+        DoseStatus.Missed => "bg-danger",
+        DoseStatus.Skipped => "bg-secondary",
+        DoseStatus.Pending => "bg-primary",
+        _ => "bg-light text-dark border"
+    };
+}

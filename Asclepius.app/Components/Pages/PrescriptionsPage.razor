@@ -1,0 +1,401 @@
+@page "/prescriptions"
+@implements IDisposable
+@using MedReminder.Data
+@using Asclepius.App.Services
+@using Microsoft.Maui.Storage
+@inject AppDatabase Database
+
+<div class="container py-3" style="max-width: 520px;">
+
+    <!-- TITLE + ADD BUTTON -->
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h3 class="fw-bold mb-0">📋 Prescriptions</h3>
+            <small class="text-muted">Doctors' prescriptions and their medicines</small>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" @onclick="ToggleForm">
+            @(showForm ? "Close" : "+ Add")
+        </button>
+    </div>
+
+    <!-- 5-SECOND BANNER -->
+    @if (!string.IsNullOrEmpty(bannerMessage))
+    {
+        <div @key="bannerVersion" class="alert @(isWarning ? "alert-warning" : "alert-success") small toast-alert">
+            @bannerMessage
+            <div class="toast-progress-bar-5s"></div>
+        </div>
+    }
+
+    <!-- ADD / EDIT FORM -->
+    @if (showForm)
+    {
+        <div class="card shadow-sm border-0 mb-3 bg-light">
+            <div class="card-body">
+                <h6 class="fw-bold mb-3">@(editingId == null ? "Add Prescription" : "Edit Prescription")</h6>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-7">
+                        <label class="form-label small fw-semibold">Doctor Name</label>
+                        <input class="form-control form-control-sm" @bind="fDoctor" placeholder="Dr. Smith" />
+                    </div>
+                    <div class="col-5">
+                        <label class="form-label small fw-semibold">Issue Date</label>
+                        <input type="date" class="form-control form-control-sm" @bind="fIssue" />
+                    </div>
+                </div>
+
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold">Notes</label>
+                    <textarea class="form-control form-control-sm" rows="2" @bind="fNotes" placeholder="e.g. Finish the full course"></textarea>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">Attachment (optional)</label>
+                    <div class="d-flex gap-2">
+                        <input class="form-control form-control-sm" @bind="fAttachment" placeholder="File path" />
+                        <button type="button" class="btn btn-outline-secondary btn-sm text-nowrap" @onclick="PickFile">📎 Choose</button>
+                    </div>
+                </div>
+
+                <button type="button" class="btn btn-success btn-sm w-100" @onclick="SavePrescription">
+                    @(editingId == null ? "Save Prescription" : "Save Changes")
+                </button>
+            </div>
+        </div>
+    }
+
+    <!-- SHOW ARCHIVED SWITCH -->
+    <div class="form-check form-switch mb-3">
+        <input class="form-check-input" type="checkbox" role="switch" id="showArchived" @bind="showArchived" />
+        <label class="form-check-label small" for="showArchived">Show archived (@archivedCount)</label>
+    </div>
+
+    <!-- PRESCRIPTION LIST -->
+    @if (VisiblePrescriptions.Count == 0)
+    {
+        <div class="text-center text-muted py-5">
+            <p>No prescriptions to show. Tap <strong>+ Add</strong> to create one.</p>
+        </div>
+    }
+    else
+    {
+        @foreach (var rx in VisiblePrescriptions)
+        {
+            var linked = meds.Where(m => m.PrescriptionId == rx.Id).OrderBy(m => m.Name).ToList();
+
+            <div class="card shadow-sm border-0 mb-3 border-start border-4 border-primary @(rx.IsArchived ? "opacity-75" : "")">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-start mb-2">
+                        <div>
+                            <h5 class="fw-bold mb-0">@rx.DoctorName</h5>
+                            <small class="text-muted">Issued @rx.IssueDate.ToString("yyyy-MM-dd")</small>
+                        </div>
+                        @if (rx.IsArchived)
+                        {
+                            <span class="badge bg-secondary">Archived</span>
+                        }
+                    </div>
+
+                    @if (!string.IsNullOrEmpty(rx.Notes))
+                    {
+                        <div class="small mb-2"><strong>Notes:</strong> @rx.Notes</div>
+                    }
+                    @if (!string.IsNullOrEmpty(rx.AttachmentPath))
+                    {
+                        <div class="small mb-2"><strong>📎 Attachment:</strong> @Path.GetFileName(rx.AttachmentPath)</div>
+                    }
+
+                    <!-- LINKED MEDICINES -->
+                    <div class="p-2 rounded bg-light mb-2 small">
+                        <strong>💊 Medicines (@linked.Count)</strong>
+                        @if (linked.Count == 0)
+                        {
+                            <div class="text-muted">No medicines linked. Link one from the Medicines page.</div>
+                        }
+                        @foreach (var m in linked)
+                        {
+                            <div class="d-flex justify-content-between border-top py-1">
+                                <span class="@(m.IsActive ? "" : "text-muted")">
+                                    @m.Name <span class="badge bg-info text-dark">@m.Form</span>
+                                    @if (!m.IsActive)
+                                    {
+                                        <span class="badge bg-secondary">Inactive</span>
+                                    }
+                                </span>
+                                <span class="text-muted">@m.PrescribedRemaining.ToString("0.#") / @m.PrescribedTotal.ToString("0.#") left</span>
+                            </div>
+                        }
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-outline-primary btn-sm flex-fill" @onclick="() => StartEdit(rx)">✏️ Edit</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm flex-fill" @onclick="() => ToggleArchive(rx.Id)">
+                            @(rx.IsArchived ? "📤 Unarchive" : "📥 Archive")
+                        </button>
+                        <button type="button" class="btn btn-outline-danger btn-sm flex-fill" @onclick="() => AskDelete(rx.Id)">
+                            @(deletingId == rx.Id ? "Cancel" : "🗑️ Delete")
+                        </button>
+                    </div>
+
+                    @if (deletingId == rx.Id)
+                    {
+                        <div class="mt-3 p-2 bg-white border border-danger rounded small">
+                            <div class="fw-bold text-danger mb-1">Delete prescription from @rx.DoctorName?</div>
+                            <div class="mb-2">
+                                @if (linked.Count > 0)
+                                {
+                                    <span>Its @linked.Count medicine(s) will NOT be deleted, they just lose the link.</span>
+                                }
+                                else
+                                {
+                                    <span>No medicines are linked to it.</span>
+                                }
+                            </div>
+                            <button type="button" class="btn btn-danger btn-sm w-100" @onclick="() => ConfirmDelete(rx.Id)">Yes, delete</button>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private List<Prescription> prescriptions = new();
+    private List<Medicine> meds = new();
+    private bool showArchived = false;
+
+    // Banner
+    private string bannerMessage = "";
+    private bool isWarning = false;
+    private int bannerVersion = 0;
+    private CancellationTokenSource? _bannerCts;
+
+    // Form state
+    private bool showForm = false;
+    private Guid? editingId;
+    private Guid? deletingId;
+    private string fDoctor = "";
+    private DateTime fIssue = DateTime.Today;
+    private string fNotes = "";
+    private string fAttachment = "";
+
+    private List<Prescription> VisiblePrescriptions =>
+        prescriptions.Where(p => showArchived || !p.IsArchived).ToList();
+
+    private int archivedCount => prescriptions.Count(p => p.IsArchived);
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAll();
+    }
+
+    private async Task LoadAll()
+    {
+        var db = await Database.GetAsync();
+        prescriptions = (await db.Table<Prescription>().Where(p => !p.IsDeleted).ToListAsync())
+            .OrderByDescending(p => p.IssueDate).ToList();
+        meds = await db.Table<Medicine>().Where(m => !m.IsDeleted).ToListAsync();
+    }
+
+    // ---------- Form ----------
+
+    private void ToggleForm()
+    {
+        if (showForm)
+        {
+            showForm = false;
+            editingId = null;
+            return;
+        }
+        ResetForm();
+        showForm = true;
+    }
+
+    private void ResetForm()
+    {
+        editingId = null;
+        deletingId = null;
+        fDoctor = "";
+        fIssue = DateTime.Today;
+        fNotes = "";
+        fAttachment = "";
+    }
+
+    private void StartEdit(Prescription rx)
+    {
+        editingId = rx.Id;
+        deletingId = null;
+        showForm = true;
+        fDoctor = rx.DoctorName;
+        fIssue = rx.IssueDate;
+        fNotes = rx.Notes ?? "";
+        fAttachment = rx.AttachmentPath ?? "";
+    }
+
+    private async Task PickFile()
+    {
+        try
+        {
+            var result = await FilePicker.Default.PickAsync();
+            if (result != null)
+                fAttachment = result.FullPath;
+        }
+        catch (Exception)
+        {
+            ShowBanner("Couldn't open the file picker. You can type the path instead.", true);
+        }
+    }
+
+    // ---------- Save (add or edit) ----------
+
+    private async Task SavePrescription()
+    {
+        if (string.IsNullOrWhiteSpace(fDoctor))
+        {
+            ShowBanner("Please enter the doctor's name.", true);
+            return;
+        }
+
+        var db = await Database.GetAsync();
+        string doctor = fDoctor.Trim();
+        string? attachment = string.IsNullOrWhiteSpace(fAttachment) ? null : fAttachment.Trim();
+        bool isEdit = editingId != null;
+        Guid rxId;
+
+        if (!isEdit)
+        {
+            var rx = new Prescription
+            {
+                DoctorName = doctor,
+                IssueDate = fIssue,
+                Notes = fNotes,
+                AttachmentPath = attachment
+            };
+            rx.Touch();
+            await db.InsertAsync(rx);
+            rxId = rx.Id;
+        }
+        else
+        {
+            var rx = await db.FindAsync<Prescription>(editingId!.Value);
+            if (rx == null) return;
+
+            rx.DoctorName = doctor;
+            rx.IssueDate = fIssue;
+            rx.Notes = fNotes;
+            rx.AttachmentPath = attachment;
+            rx.Touch();
+            await db.UpdateAsync(rx);
+            rxId = rx.Id;
+        }
+
+        await ActivityLogger.LogAsync(db,
+            isEdit ? ActivityAction.PrescriptionEdited : ActivityAction.PrescriptionAdded,
+            "Prescription", rxId,
+            isEdit ? $"Edited prescription from {doctor}." : $"Added prescription from {doctor}.");
+
+        showForm = false;
+        editingId = null;
+        ShowBanner(isEdit ? "Changes saved." : "Prescription added.");
+        await LoadAll();
+    }
+
+    // ---------- Archive / Unarchive ----------
+
+    private async Task ToggleArchive(Guid prescriptionId)
+    {
+        var db = await Database.GetAsync();
+        var rx = await db.FindAsync<Prescription>(prescriptionId);
+        if (rx == null) return;
+
+        rx.IsArchived = !rx.IsArchived;
+        rx.Touch();
+        await db.UpdateAsync(rx);
+
+        await ActivityLogger.LogAsync(db,
+            rx.IsArchived ? ActivityAction.PrescriptionArchived : ActivityAction.PrescriptionEdited,
+            "Prescription", rx.Id,
+            rx.IsArchived ? $"Archived prescription from {rx.DoctorName}." : $"Restored prescription from {rx.DoctorName}.");
+
+        ShowBanner(rx.IsArchived ? "Prescription archived." : "Prescription restored.");
+        await LoadAll();
+    }
+
+    // ---------- Delete (soft delete) ----------
+
+    private void AskDelete(Guid prescriptionId)
+    {
+        deletingId = deletingId == prescriptionId ? null : prescriptionId;
+    }
+
+    private async Task ConfirmDelete(Guid prescriptionId)
+    {
+        var db = await Database.GetAsync();
+        string doctor = "";
+
+        await db.RunInTransactionAsync(conn =>
+        {
+            var rx = conn.Find<Prescription>(prescriptionId);
+            if (rx == null) return;
+            doctor = rx.DoctorName;
+
+            rx.IsDeleted = true;
+            rx.Touch();
+            conn.Update(rx);
+
+            // Medicines are kept, they just lose the link
+            var linked = conn.Table<Medicine>().Where(m => !m.IsDeleted && m.PrescriptionId == prescriptionId).ToList();
+            foreach (var m in linked)
+            {
+                m.PrescriptionId = null;
+                m.Touch();
+                conn.Update(m);
+            }
+        });
+
+        await ActivityLogger.LogAsync(db, ActivityAction.PrescriptionDeleted, "Prescription", prescriptionId,
+            $"Deleted prescription from {doctor}.");
+
+        deletingId = null;
+        ShowBanner("Prescription deleted.");
+        await LoadAll();
+    }
+
+    // ---------- Banner ----------
+
+    private void ShowBanner(string message, bool warning = false)
+    {
+        _bannerCts?.Cancel();
+        _bannerCts?.Dispose();
+        _bannerCts = new CancellationTokenSource();
+        var token = _bannerCts.Token;
+
+        bannerMessage = message;
+        isWarning = warning;
+        bannerVersion++;
+
+        _ = AutoHideBannerAsync(token);
+    }
+
+    private async Task AutoHideBannerAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5), token);
+            await InvokeAsync(() =>
+            {
+                bannerMessage = "";
+                StateHasChanged();
+            });
+        }
+        catch (TaskCanceledException) { }
+    }
+
+    public void Dispose()
+    {
+        _bannerCts?.Cancel();
+        _bannerCts?.Dispose();
+    }
+}

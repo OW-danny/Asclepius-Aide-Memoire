@@ -1,5 +1,244 @@
 ﻿@page "/home"
+@implements IDisposable
+@using MedReminder.Data
+@using Asclepius.App.Services
+@inject DoseSchedulerService Scheduler
+@inject DoseService Doses
+@inject SeedData Seeder
+@inject AppDatabase Database
 
-<h1>Hello, world!</h1>
+<div class="container py-3" style="max-width: 520px;">
 
-Welcome to your new app.
+    <!-- TITLE -->
+    <div class="mb-3">
+        <h3 class="fw-bold mb-0">🏠 Home</h3>
+        <small class="text-muted">@DateTime.Today.ToString("dddd, dd MMMM")</small>
+    </div>
+
+    <!-- 5-SECOND BANNER (same style as the Reminders page) -->
+    @if (!string.IsNullOrEmpty(bannerMessage))
+    {
+        <div @key="bannerVersion" class="alert @(isWarning ? "alert-warning" : "alert-success") small toast-alert">
+            @bannerMessage
+            <div class="toast-progress-bar-5s"></div>
+        </div>
+    }
+
+    <!-- LOW STOCK WARNING -->
+    @if (lowStockMeds.Count > 0)
+    {
+        <div class="alert alert-warning small">
+            <strong>⚠️ Low supply</strong>
+            @foreach (var m in lowStockMeds)
+            {
+                <div>@m.Name: only @StockText(m) left</div>
+            }
+            <a href="stock" class="alert-link">Go to Stock & Intake</a>
+        </div>
+    }
+
+    <!-- 3 COUNT TILES -->
+    <div class="row g-2 mb-3">
+        <div class="col-4">
+            <div class="card shadow-sm border-0 text-center py-2">
+                <div class="fs-3 fw-bold text-primary">@upcomingCount</div>
+                <small class="text-muted">Upcoming</small>
+            </div>
+        </div>
+        <div class="col-4">
+            <div class="card shadow-sm border-0 text-center py-2">
+                <div class="fs-3 fw-bold text-success">@takenCount</div>
+                <small class="text-muted">Taken</small>
+            </div>
+        </div>
+        <div class="col-4">
+            <div class="card shadow-sm border-0 text-center py-2">
+                <div class="fs-3 fw-bold text-danger">@missedCount</div>
+                <small class="text-muted">Missed</small>
+            </div>
+        </div>
+    </div>
+
+    <!-- TODAY'S DOSES -->
+    <h6 class="fw-bold text-uppercase text-muted small mt-3 mb-2">Today's Doses (@todayDoses.Count)</h6>
+
+    @if (todayDoses.Count == 0)
+    {
+        <div class="card shadow-sm border-0 mb-3">
+            <div class="card-body text-center text-muted small py-4">
+                🎉 No doses scheduled for today.
+            </div>
+        </div>
+    }
+    else
+    {
+        @foreach (var item in todayDoses)
+        {
+            var localTime = item.Log.ScheduledAt.ToLocalTime();
+            bool isDone = item.Log.Status == DoseStatus.Taken || item.Log.Status == DoseStatus.Skipped;
+
+            <div class="card shadow-sm border-0 mb-2 @(isDone ? "opacity-75" : "")">
+                <div class="card-body py-2 px-3">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <div>
+                            <strong class="d-block">@item.Log.MedicineName</strong>
+                            <small class="text-muted">
+                                @localTime.ToString("HH:mm")
+                                @if (!string.IsNullOrEmpty(item.Log.Dosage))
+                                {
+                                    <span> • @item.Log.Dosage</span>
+                                }
+                                @if (item.Log.Status == DoseStatus.Snoozed && item.Log.SnoozedUntil.HasValue)
+                                {
+                                    <span class="text-warning fw-semibold"> • Until @item.Log.SnoozedUntil.Value.ToLocalTime().ToString("HH:mm")</span>
+                                }
+                            </small>
+                        </div>
+                        <span class="badge @GetStatusBadgeClass(item.Log.Status)">@item.Log.Status</span>
+                    </div>
+
+                    <div class="d-flex gap-2 mt-2">
+                        @if (isDone)
+                        {
+                            <button type="button" class="btn btn-outline-secondary btn-sm flex-fill" @onclick="() => HandleUndo(item.Log.Id)">↩ Undo</button>
+                        }
+                        else
+                        {
+                            <button type="button" class="btn btn-success btn-sm flex-fill" @onclick="() => HandleTake(item.Log.Id)">✓ Taken</button>
+                            <button type="button" class="btn btn-warning btn-sm" @onclick="() => HandleSnooze(item.Log.Id)">💤 15m</button>
+                            <button type="button" class="btn btn-outline-secondary btn-sm" @onclick="() => HandleSkip(item.Log.Id)">⏭️ Skip</button>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+    }
+
+    <!-- QUICK LINKS -->
+    <h6 class="fw-bold text-uppercase text-muted small mt-4 mb-2">Quick Links</h6>
+    <div class="d-flex gap-2">
+        <a href="medicines" class="btn btn-outline-primary btn-sm flex-fill">💊 Medicines</a>
+        <a href="stock" class="btn btn-outline-primary btn-sm flex-fill">📦 Stock</a>
+        <a href="reminders" class="btn btn-outline-primary btn-sm flex-fill">🔔 Reminders</a>
+    </div>
+</div>
+
+@code {
+    private List<DoseItemView> todayDoses = new();
+    private List<Medicine> lowStockMeds = new();
+    private int upcomingCount;
+    private int takenCount;
+    private int missedCount;
+
+    private string bannerMessage = "";
+    private bool isWarning = false;
+    private int bannerVersion = 0;
+    private CancellationTokenSource? _bannerCts;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Seeder.SeedIfEmptyAsync();   // fills sample data ONLY if the database is empty
+        await LoadAll();
+    }
+
+    private async Task LoadAll()
+    {
+        var all = await Scheduler.GetUpcomingAndDueDosesAsync();
+        var today = DateTime.Today;
+
+        todayDoses = all
+            .Where(d => d.Log.ScheduledAt.ToLocalTime().Date == today)
+            .OrderBy(d => d.Log.ScheduledAt)
+            .ToList();
+
+        upcomingCount = todayDoses.Count(d => d.Log.Status == DoseStatus.Pending || d.Log.Status == DoseStatus.Snoozed);
+        takenCount = todayDoses.Count(d => d.Log.Status == DoseStatus.Taken);
+        missedCount = todayDoses.Count(d => d.Log.Status == DoseStatus.Missed);
+
+        var db = await Database.GetAsync();
+        var meds = await db.Table<Medicine>().Where(m => !m.IsDeleted && m.IsActive).ToListAsync();
+        lowStockMeds = meds.Where(m => m.StockQuantity <= m.LowStockThreshold).ToList();
+    }
+
+    // ---- Buttons: all of them use our DoseService (it keeps stock correct) ----
+
+    private async Task HandleTake(Guid doseLogId)
+    {
+        await Doses.MarkDoseTakenAsync(doseLogId);
+        ShowBanner("Dose marked as Taken!");
+        await LoadAll();
+    }
+
+    private async Task HandleSnooze(Guid doseLogId)
+    {
+        await Doses.SnoozeDoseAsync(doseLogId, 15);
+        ShowBanner("Snoozed for 15 minutes.");
+        await LoadAll();
+    }
+
+    private async Task HandleSkip(Guid doseLogId)
+    {
+        await Doses.SkipDoseAsync(doseLogId);
+        ShowBanner("Dose marked as Skipped.");
+        await LoadAll();
+    }
+
+    private async Task HandleUndo(Guid doseLogId)
+    {
+        await Doses.UndoDoseAsync(doseLogId);
+        ShowBanner("Dose set back to Pending. Stock restored.");
+        await LoadAll();
+    }
+
+    // ---- Helpers ----
+
+    private static string StockText(Medicine m) => m.Form switch
+    {
+        "Pill" => $"{m.StockQuantity:0.##} pills",
+        "Syrup" => $"{m.StockQuantity:0.#} cc",
+        _ => $"{m.StockQuantity:0.##} applications"
+    };
+
+    private string GetStatusBadgeClass(DoseStatus status) => status switch
+    {
+        DoseStatus.Taken => "bg-success",
+        DoseStatus.Snoozed => "bg-warning text-dark",
+        DoseStatus.Missed => "bg-danger",
+        DoseStatus.Skipped => "bg-secondary",
+        _ => "bg-primary"
+    };
+
+    private void ShowBanner(string message, bool warning = false)
+    {
+        _bannerCts?.Cancel();
+        _bannerCts?.Dispose();
+        _bannerCts = new CancellationTokenSource();
+        var token = _bannerCts.Token;
+
+        bannerMessage = message;
+        isWarning = warning;
+        bannerVersion++;
+
+        _ = AutoHideBannerAsync(token);
+    }
+
+    private async Task AutoHideBannerAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5), token);
+            await InvokeAsync(() =>
+            {
+                bannerMessage = "";
+                StateHasChanged();
+            });
+        }
+        catch (TaskCanceledException) { }
+    }
+
+    public void Dispose()
+    {
+        _bannerCts?.Cancel();
+        _bannerCts?.Dispose();
+    }
+}

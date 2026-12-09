@@ -1,0 +1,141 @@
+@page "/activity"
+@using MedReminder.Data
+@using System.Text.RegularExpressions
+@inject AppDatabase Database
+
+<div class="container py-3" style="max-width: 520px;">
+
+    <!-- TITLE -->
+    <div class="mb-3">
+        <h3 class="fw-bold mb-0">🕑 Activity Log</h3>
+        <small class="text-muted">Everything that changed in your app</small>
+    </div>
+
+    <!-- FILTERS -->
+    <div class="card shadow-sm border-0 mb-3 bg-light">
+        <div class="card-body py-2">
+            <select class="form-select form-select-sm mb-2" @bind="filterAction" @bind:after="ResetPaging">
+                <option value="">All actions</option>
+                @foreach (var a in Enum.GetValues<ActivityAction>())
+                {
+                    <option value="@((int)a)">@Pretty(a)</option>
+                }
+            </select>
+
+            <div class="row g-2 mb-2">
+                <div class="col-6">
+                    <label class="form-label small fw-semibold mb-0">From</label>
+                    <input type="date" class="form-control form-control-sm" @bind="fromDate" @bind:after="ResetPaging" />
+                </div>
+                <div class="col-6">
+                    <label class="form-label small fw-semibold mb-0">To</label>
+                    <input type="date" class="form-control form-control-sm" @bind="toDate" @bind:after="ResetPaging" />
+                </div>
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center">
+                <small class="text-muted">@Filtered.Count entr@(Filtered.Count == 1 ? "y" : "ies")</small>
+                <button type="button" class="btn btn-outline-secondary btn-sm py-0" @onclick="ClearFilters">Clear filters</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- LIST (grouped by day) -->
+    @if (Filtered.Count == 0)
+    {
+        <div class="card shadow-sm border-0">
+            <div class="card-body text-center text-muted small py-4">No activity found.</div>
+        </div>
+    }
+    else
+    {
+        @foreach (var group in Filtered.Take(shown).GroupBy(l => l.CreatedAt.ToLocalTime().Date))
+        {
+            <h6 class="fw-bold text-uppercase text-muted small mt-3 mb-2">
+                @(group.Key == DateTime.Today ? "Today" : group.Key.ToString("dddd, dd MMMM"))
+            </h6>
+
+            @foreach (var log in group)
+            {
+                <div class="card shadow-sm border-0 mb-2">
+                    <div class="card-body py-2 px-3">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <span class="badge @BadgeClass(log.Action)">@Pretty(log.Action)</span>
+                            <small class="text-muted">@log.CreatedAt.ToLocalTime().ToString("HH:mm")</small>
+                        </div>
+                        <div class="small">@log.Description</div>
+                    </div>
+                </div>
+            }
+        }
+
+        @if (Filtered.Count > shown)
+        {
+            <button type="button" class="btn btn-outline-primary btn-sm w-100 mt-2" @onclick="ShowMore">
+                Show more (@(Filtered.Count - shown) left)
+            </button>
+        }
+    }
+</div>
+
+@code {
+    private List<ActivityLog> allLogs = new();
+
+    private string filterAction = "";
+    private DateTime? fromDate;
+    private DateTime? toDate;
+    private int shown = 30;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var db = await Database.GetAsync();
+        allLogs = (await db.Table<ActivityLog>().Where(l => !l.IsDeleted).ToListAsync())
+            .OrderByDescending(l => l.CreatedAt).ToList();
+    }
+
+    // Applies the action filter and the date range
+    private List<ActivityLog> Filtered
+    {
+        get
+        {
+            IEnumerable<ActivityLog> q = allLogs;
+
+            if (int.TryParse(filterAction, out var actionNumber))
+                q = q.Where(l => (int)l.Action == actionNumber);
+
+            if (fromDate.HasValue)
+                q = q.Where(l => l.CreatedAt.ToLocalTime().Date >= fromDate.Value.Date);
+
+            if (toDate.HasValue)
+                q = q.Where(l => l.CreatedAt.ToLocalTime().Date <= toDate.Value.Date);
+
+            return q.ToList();
+        }
+    }
+
+    private void ResetPaging() => shown = 30;
+
+    private void ShowMore() => shown += 30;
+
+    private void ClearFilters()
+    {
+        filterAction = "";
+        fromDate = null;
+        toDate = null;
+        shown = 30;
+    }
+
+    // "MedicineAdded" -> "Medicine Added"
+    private static string Pretty(ActivityAction a) =>
+        Regex.Replace(a.ToString(), "(?<=[a-z])(?=[A-Z])", " ");
+
+    private static string BadgeClass(ActivityAction a)
+    {
+        var name = a.ToString();
+        if (name.Contains("Added")) return "bg-success";
+        if (name.Contains("Deleted")) return "bg-danger";
+        if (name.Contains("Archived")) return "bg-secondary";
+        if (name.Contains("Edited") || name.Contains("Changed")) return "bg-primary";
+        return "bg-info text-dark";
+    }
+}

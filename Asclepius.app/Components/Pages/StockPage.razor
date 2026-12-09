@@ -3,33 +3,36 @@
 @using MedReminder.Data
 @using Asclepius.App.Services
 @inject StockIntakeService StockService
-@inject DoseSchedulerService Scheduler
 @inject NavigationManager NavManager
-@inject UiFeedbackService Ui
+@inject DoseSchedulerService Scheduler
 
-<div class="container-fluid px-2 py-3" style="max-width: 500px; overflow-x: hidden;">
-    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+<div class="container py-3" style="max-width: 520px;">
+    <div class="d-flex justify-content-between align-items-center mb-3">
         <div>
-            <h4 class="fw-bold mb-0">💊 Medicine Intake & Stock</h4>
-            <small class="text-muted">Stock, Prescription & Web Sync</small>
+            <h3 class="fw-bold mb-0">💊 Medicine Intake & Stock</h3>
+            <small class="text-muted">Stock, Prescription Progress & Web Archive</small>
         </div>
-        <div class="d-flex gap-2">
-            <button type="button" class="btn btn-primary btn-sm" @onclick="() => showAddForm = !showAddForm">
-                @(showAddForm ? "Close" : "+ Add Med")
-            </button>
-            <button type="button" class="btn btn-outline-primary btn-sm" @onclick="CheckCaretakerMeds">
-                📩 Sync Caretaker
-            </button>
-        </div>
+        <button type="button" class="btn btn-primary btn-sm" @onclick="() => showAddForm = !showAddForm">
+            @(showAddForm ? "Close" : "+ Add Med")
+        </button>
     </div>
 
-    <!-- ADD MEDICINE FORM -->
+    @if (!string.IsNullOrEmpty(bannerMessage))
+    {
+        <div @key="bannerVersion" class="alert @(isWarningBanner ? "alert-warning" : "alert-success") small toast-alert">
+            @bannerMessage
+            <div class="toast-progress-bar"></div>
+        </div>
+    }
+
+    <!-- UPDATED ADD MEDICINE FORM (Matches Your Diagram!) -->
     @if (showAddForm)
     {
         <div class="card shadow-sm border-0 mb-3 bg-light">
             <div class="card-body">
                 <h6 class="fw-bold mb-3">Add Medicine Type & Prescription</h6>
 
+                <!-- Medicine Name + Dose Strength -->
                 <div class="row g-2 mb-2">
                     <div class="col-8">
                         <label class="form-label small fw-semibold">Medicine Name</label>
@@ -41,6 +44,7 @@
                     </div>
                 </div>
 
+                <!-- Type + Expire Date -->
                 <div class="row g-2 mb-2">
                     <div class="col-6">
                         <label class="form-label small fw-semibold">Type (Inheritance)</label>
@@ -56,6 +60,7 @@
                     </div>
                 </div>
 
+                <!-- Stock | Intakes per day | Duration (days) -->
                 <div class="row g-2 mb-2">
                     <div class="col-4">
                         <label class="form-label small fw-semibold">Stock (@GetUnitHint())</label>
@@ -67,14 +72,7 @@
                     </div>
                     <div class="col-4">
                         <label class="form-label small fw-semibold">Duration (Days)</label>
-                        @if (newIsChronic || !string.IsNullOrEmpty(newChronicConditionId))
-                        {
-                            <input type="text" class="form-control form-control-sm text-primary fw-bold" value="∞ Infinite" disabled />
-                        }
-                        else
-                        {
-                            <input type="number" min="1" class="form-control form-control-sm" @bind="newDurationDays" />
-                        }
+                        <input type="number" min="1" class="form-control form-control-sm" @bind="newDurationDays" />
                     </div>
                 </div>
 
@@ -93,38 +91,9 @@
                     </div>
                 </div>
 
-                <div class="row g-2 align-items-center mb-2 mt-1">
-                    <div class="col-6">
-                        <div class="form-check">
-                            <input class="form-check-input" type="checkbox" id="isChronicCheck" @bind="newIsChronic" />
-                            <label class="form-check-label small fw-semibold" for="isChronicCheck">
-                                ∞ Infinite (Chronic)
-                            </label>
-                        </div>
-                    </div>
-                    <div class="col-6">
-                        <select class="form-select form-select-sm" @bind="newChronicConditionId" @bind:after="OnChronicSelected">
-                            <option value="">No Chronic Link</option>
-                            @foreach (var cond in chronicConditions)
-                            {
-                                <option value="@cond.Id">🩺 @cond.ConditionName</option>
-                            }
-                        </select>
-                    </div>
+                <div class="small text-muted mb-2">
+                    Total Prescribed: <strong>@((newIntakesPerDay * newDurationDays * newAmountPerIntake).ToString("0.#")) @GetUnitHint()</strong> (@newIntakesPerDay/day for @newDurationDays days)
                 </div>
-
-                @if (newIsChronic || !string.IsNullOrEmpty(newChronicConditionId))
-                {
-                    <div class="small text-primary fw-semibold mb-2">
-                        Duration: ∞ Infinite (Ongoing Chronic Treatment)
-                    </div>
-                }
-                else
-                {
-                    <div class="small text-muted mb-2">
-                        Total Prescribed: <strong>@((newIntakesPerDay * newDurationDays * newAmountPerIntake).ToString("0.#")) @GetUnitHint()</strong> (@newIntakesPerDay/day for @newDurationDays days)
-                    </div>
-                }
 
                 <div class="mb-3">
                     <label class="form-label small fw-semibold">General Info / Instructions</label>
@@ -140,7 +109,7 @@
     @if (items.Count == 0)
     {
         <div class="text-center text-muted py-5">
-            <p>No active medicines in stock yet. Tap <strong>+ Add Med</strong> above or <strong>📩 Sync Caretaker</strong>!</p>
+            <p>No active medicines in stock yet. Tap <strong>+ Add Med</strong> above to add Pills, Syrups, or Creams!</p>
         </div>
     }
     else
@@ -156,6 +125,7 @@
 
             <div class="card shadow-sm border-0 mb-3 @(item.IsLowStock ? "stock-card-low" : "stock-card-ok")">
                 <div class="card-body">
+                    <!-- Header -->
                     <div class="d-flex justify-content-between align-items-start mb-2">
                         <div>
                             <h5 class="fw-bold mb-0">
@@ -166,14 +136,6 @@
                                 }
                             </h5>
                             <span class="badge bg-info text-dark me-1">@item.TypeInfo.Category</span>
-                            @if (item.ChronicCondition != null)
-                            {
-                                <span class="badge bg-primary me-1">🩺 @item.ChronicCondition.ConditionName</span>
-                            }
-                            else if (item.Medicine.IsChronic)
-                            {
-                                <span class="badge bg-primary me-1">∞ Chronic</span>
-                            }
                             <small class="text-muted">Exp: @item.TypeInfo.ExpireDate.ToString("yyyy-MM-dd")</small>
                         </div>
                         <div class="d-flex gap-1">
@@ -188,17 +150,16 @@
                         </div>
                     </div>
 
+                    <!-- General Info & Prescription FK -->
                     <div class="small text-muted mb-2">
-                        <div>
-                            <strong>Rx Doctor:</strong> @(item.Prescription?.DoctorName ?? "N/A") •
-                            <strong>Duration:</strong> @(item.Medicine.IsChronic ? "∞ Infinite (Ongoing)" : $"{item.Medicine.DurationDays} days") (@slotsCount/day)
-                        </div>
+                        <div><strong>Rx Doctor:</strong> @(item.Prescription?.DoctorName ?? "N/A") • <strong>Duration:</strong> @item.Medicine.DurationDays days (@slotsCount/day)</div>
                         @if (!string.IsNullOrEmpty(item.Medicine.Instructions))
                         {
                             <div><strong>Info:</strong> @item.Medicine.Instructions</div>
                         }
                     </div>
 
+                    <!-- Stock Left vs Prescription Left -->
                     <div class="p-2 rounded bg-light mb-3 small">
                         <div class="d-flex justify-content-between align-items-center">
                             <span><strong>Left in Stock:</strong></span>
@@ -227,13 +188,11 @@
 
                         <div class="d-flex justify-content-between mt-2">
                             <span><strong>Left in Prescription:</strong></span>
-                            <span class="fw-bold">
-                                @(item.Medicine.IsChronic ? "∞ Ongoing (Chronic)" : $"{item.Medicine.PrescribedRemaining.ToString("0.#")} / {item.Medicine.PrescribedTotal.ToString("0.#")} {item.TypeInfo.UnitName}")
-                            </span>
+                            <span class="fw-bold">@item.Medicine.PrescribedRemaining.ToString("0.#") / @item.Medicine.PrescribedTotal.ToString("0.#") @item.TypeInfo.UnitName</span>
                         </div>
                     </div>
 
-                    <!-- SEGMENTED GREEN TAKE-DOSE BAR + MANUAL RESET -->
+                    <!-- SEGMENTED GREEN TAKE-DOSE BAR + MANUAL RESET BUTTON -->
                     <div class="d-flex justify-content-between align-items-center mb-1">
                         <span class="small fw-semibold text-muted">
                             Today's Intakes (@Math.Min(takenToday, slotsCount) / @slotsCount taken):
@@ -247,31 +206,8 @@
                         </button>
                     </div>
 
-                    <div class="d-flex gap-1 mb-2">
-                        @for (int i = 0; i < slotsCount; i++)
-                        {
-                            bool isSlotTaken = i < takenToday;
-                            int pendingIdx = i - takenToday;
-                            Guid? matchedPendingLogId = (pendingIdx >= 0 && pendingIdx < pendingToday.Count)
-                                ? pendingToday[pendingIdx].Id
-                                : null;
 
-                            string slotLabel = isSlotTaken
-                                ? $"✓ #{i + 1}"
-                                : (matchedPendingLogId.HasValue
-                                    ? pendingToday[pendingIdx].ScheduledAt.ToLocalTime().ToString("HH:mm")
-                                    : $"Dose {i + 1}");
-
-                            <button type="button"
-                                    disabled="@isSlotTaken"
-                                    class="btn btn-sm flex-fill @(isSlotTaken ? "btn-secondary opacity-50" : "btn-success")"
-                                    style="font-size: 12px; padding: 8px 4px;"
-                                    @onclick="() => CheckReminderAndTakeDose(item.Medicine.Id, matchedPendingLogId)">
-                                @slotLabel
-                            </button>
-                        }
-                    </div>
-
+                    <!-- Secondary Actions: Set Reminder & Finish/Delete -->
                     <div class="d-flex gap-2">
                         <button type="button" class="btn btn-outline-primary btn-sm flex-fill" @onclick="() => GoToSetReminder(item.Medicine.Id)">
                             🔔 Set Reminder
@@ -303,13 +239,9 @@
         }
     }
 
-    <!-- WEB ARCHIVE QUEUE & SYNC -->
+    <!-- WEB ARCHIVE QUEUE -->
     @if (webQueue.Count > 0)
     {
-        <button type="button" class="btn btn-primary btn-sm w-100 mt-2" @onclick="SendAllToWeb">
-            ☁️ Sync Archive to Web Server (@webQueue.Count)
-        </button>
-
         <button type="button" class="btn btn-outline-secondary btn-sm w-100 mt-2" @onclick="() => showWebQueue = !showWebQueue">
             @(showWebQueue ? "▲ Hide" : "▼ View") Ready for Web Server (@webQueue.Count)
         </button>
@@ -317,42 +249,6 @@
         @if (showWebQueue)
         {
             <div class="mt-2">
-                @if (showWebQueue)
-                {
-                    int uploadedCount = webQueue.Count(w => w.IsUploadedToServer);
-                    @if (uploadedCount > 0)
-                    {
-                        <button type="button" class="btn btn-outline-danger btn-sm w-100 mt-2" @onclick="HandleClearUploadedArchive">
-                            🧹 Delete Uploaded History from Phone (@uploadedCount)
-                        </button>
-                    }
-
-                    <div class="mt-2">
-                        @foreach (var w in webQueue)
-                        {
-                            <div class="card shadow-sm border-0 mb-2">
-                                <div class="card-body py-2 px-3 small">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <strong>@w.MedicineName</strong>
-                                        <div class="d-flex align-items-center gap-2">
-                                            <span class="badge @(w.IsUploadedToServer ? "bg-success" : "bg-secondary")">
-                                                @(w.IsUploadedToServer ? "Uploaded" : "Queued for Web")
-                                            </span>
-                                            <button type="button"
-                                                    class="btn btn-outline-danger btn-sm py-0 px-2"
-                                                    title="Delete from phone"
-                                                    @onclick="() => HandleDeleteArchiveItem(w)">
-                                                🗑️
-                                            </button>
-                                        </div>
-                                    </div>
-                                    <div class="text-muted">Used: @w.DateOfUse.ToString("yyyy-MM-dd") → Finished: @w.DateFinished.ToString("yyyy-MM-dd")</div>
-                                    <div class="mt-1"><strong>Note:</strong> @w.Note</div>
-                                </div>
-                            </div>
-                        }
-                    </div>
-                }
                 @foreach (var w in webQueue)
                 {
                     <div class="card shadow-sm border-0 mb-2">
@@ -364,10 +260,6 @@
                                 </span>
                             </div>
                             <div class="text-muted">Used: @w.DateOfUse.ToString("yyyy-MM-dd") → Finished: @w.DateFinished.ToString("yyyy-MM-dd")</div>
-                            @if (!string.IsNullOrEmpty(w.ClientEmail))
-                            {
-                                <div class="text-muted">Account: @w.ClientEmail</div>
-                            }
                             <div class="mt-1"><strong>Note:</strong> @w.Note</div>
                         </div>
                     </div>
@@ -380,14 +272,16 @@
 @code {
     private List<MedicineStockView> items = new();
     private List<WebArchiveOutbox> webQueue = new();
-    private List<ChronicCondition> chronicConditions = new();
 
-    private DateTime _trackedDay = DateTime.Today;
-    private System.Threading.Timer? _dayWatchTimer;
+    private string bannerMessage = "";
+    private bool isWarningBanner = false;
+    private int bannerVersion = 0;
+    private CancellationTokenSource? _bannerCts;
 
     private bool showAddForm = false;
     private bool showWebQueue = false;
 
+    // New Medicine Form Fields
     private string newName = "";
     private string newDoseStrength = "500mg";
     private MedicineCategory newCategory = MedicineCategory.Pill;
@@ -399,23 +293,25 @@
     private decimal newLowThreshold = 5;
     private string newDoctor = "Dr. Smith";
     private string newInstructions = "Take after meal";
-    private bool newIsChronic = false;
-    private string newChronicConditionId = "";
 
+    // Inline Restock Fields
     private Guid? restockingMedId;
     private decimal restockAmount = 10;
     private decimal restockThreshold = 5;
 
+    // Inline Finish & Delete Fields
     private Guid? archivingMedId;
     private DateTime archiveFinishDate = DateTime.Today;
     private string archiveNote = "";
-
+    private DateTime _trackedDay = DateTime.Today;
+    private System.Threading.Timer? _dayWatchTimer;
     protected override async Task OnInitializedAsync()
     {
         _trackedDay = DateTime.Today;
         await Scheduler.SyncPendingDosesAndAlarmsAsync();
         await LoadData();
 
+        // Automatically checks every 30s if the date rolled over to a new day!
         _dayWatchTimer = new System.Threading.Timer(async _ =>
         {
             if (DateTime.Today != _trackedDay)
@@ -425,34 +321,22 @@
                 {
                     await Scheduler.SyncPendingDosesAndAlarmsAsync();
                     await LoadData();
-                    Ui.Info($"Good morning! Daily intake buttons have been automatically reset for {_trackedDay:ddd, MMM d}.", "New Day Started", 7);
+                    ShowBanner($"🌅 New day ({_trackedDay:ddd, MMM d})! Daily intake buttons have been reset.");
                     StateHasChanged();
                 });
             }
         }, null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
     }
 
-    public void Dispose()
-    {
-        _dayWatchTimer?.Dispose();
-    }
-
     private async Task LoadData()
     {
         items = await StockService.GetStockListAsync();
         webQueue = await StockService.GetWebArchiveQueueAsync();
-        chronicConditions = await StockService.GetAllChronicConditionsAsync();
     }
 
     private void OnCategoryChanged()
     {
         newAmountPerIntake = newCategory == MedicineCategory.Syrup ? 5 : 1;
-    }
-
-    private void OnChronicSelected()
-    {
-        if (!string.IsNullOrEmpty(newChronicConditionId))
-            newIsChronic = true;
     }
 
     private string GetUnitHint() => newCategory switch
@@ -462,54 +346,70 @@
         _ => "apps"
     };
 
+    private void ShowBanner(string message, bool warning = false)
+    {
+        _bannerCts?.Cancel();
+        _bannerCts?.Dispose();
+        _bannerCts = new CancellationTokenSource();
+        var token = _bannerCts.Token;
+
+        bannerMessage = message;
+        isWarningBanner = warning;
+        bannerVersion++;
+
+        _ = AutoHideBannerAsync(token);
+    }
+
+    private async Task AutoHideBannerAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10), token);
+            await InvokeAsync(() =>
+            {
+                bannerMessage = "";
+                StateHasChanged();
+            });
+        }
+        catch (TaskCanceledException) { }
+    }
+
+    public void Dispose()
+    {
+        _bannerCts?.Cancel();
+        _bannerCts?.Dispose();
+        _dayWatchTimer?.Dispose();
+    }
+
     private async Task SaveNewMedicine()
     {
         if (string.IsNullOrWhiteSpace(newName))
         {
-            Ui.Warning("Please enter a medicine name before saving.", "Missing Name");
+            ShowBanner("Please enter a medicine name.", warning: true);
             return;
         }
 
-        try
-        {
-            Guid? selectedCondId = Guid.TryParse(newChronicConditionId, out var cid) ? cid : null;
-            bool isChronic = newIsChronic || selectedCondId.HasValue;
+        await StockService.AddMedicineWithTypeAsync(
+            newName, newDoseStrength, newCategory, newExpireDate, newStock,
+            newIntakesPerDay, newAmountPerIntake, newDurationDays,
+            newLowThreshold, newDoctor, newInstructions);
 
-            await StockService.AddMedicineWithTypeAsync(
-                newName, newDoseStrength, newCategory, newExpireDate, newStock,
-                newIntakesPerDay, newAmountPerIntake, newDurationDays,
-                newLowThreshold, newDoctor, newInstructions,
-                isChronic: isChronic, chronicConditionId: selectedCondId);
-
-            var savedName = newName.Trim();
-            newName = "";
-            newIsChronic = false;
-            newChronicConditionId = "";
-            showAddForm = false;
-
-            Ui.Success($"{savedName} has been added to your stock and daily schedule.", "Medicine Saved");
-            await LoadData();
-        }
-        catch (Exception ex)
-        {
-            Ui.Error($"Could not save medicine: {ex.Message}", "Save Error");
-        }
+        newName = "";
+        showAddForm = false;
+        ShowBanner("Medicine added with daily intake slots & prescription duration!");
+        await LoadData();
     }
 
     private async Task CheckReminderAndTakeDose(Guid medicineId, Guid? doseLogId)
     {
         var result = await StockService.TakeDoseAsync(medicineId, doseLogId);
-        if (result.LowStockTriggered)
-            Ui.Warning(result.Message, "Low Supply Warning", 8);
-        else
-            Ui.Success(result.Message, "Intake Recorded");
+        ShowBanner(result.Message, warning: result.LowStockTriggered);
         await LoadData();
     }
-
     private async Task HandleResetToday(Guid medicineId)
     {
         var msg = await StockService.ResetTodayIntakesAsync(medicineId);
-        Ui.Info(msg, "Daily Buttons Reset");
+        ShowBanner(msg);
         await LoadData();
     }
 
@@ -535,10 +435,7 @@
     {
         var msg = await StockService.RestockMedicineAsync(medicineId, restockAmount, restockThreshold);
         restockingMedId = null;
-        if (msg.StartsWith("Please") || msg.StartsWith("Restock error"))
-            Ui.Warning(msg, "Check Amount");
-        else
-            Ui.Success(msg, "Stock Refilled");
+        ShowBanner(msg);
         await LoadData();
     }
 
@@ -557,62 +454,12 @@
 
     private async Task ConfirmUploadAndDelete(Guid medicineId)
     {
-        var medName = items.FirstOrDefault(i => i.Medicine.Id == medicineId)?.TypeInfo.MedicineName ?? "this medicine";
-        bool ok = await Ui.ConfirmDeleteAsync(
-            $"Finish & Remove {medName}?",
-            $"This will save {medName} (start date, finish date, and note) to the Web Archive and permanently delete it and its alarms from your phone. Continue?",
-            "Yes, Upload & Delete");
-        if (!ok) return;
-
         var msg = await StockService.UploadToWebAndDeleteFromMobileAsync(
             medicineId, archiveFinishDate, archiveNote, webServerUploadUrl: null);
 
         archivingMedId = null;
         showWebQueue = true;
-        Ui.Success(msg, "Archived & Removed", 6);
-        await LoadData();
-    }
-
-    private async Task SendAllToWeb()
-    {
-        var res = await StockService.SyncWebArchiveQueueAsync(forceResendAll: true);
-        if (res.SentCount > 0) Ui.Success(res.Message, "Synced to Web");
-        else Ui.Warning(res.Message, "Sync Status");
-        await LoadData();
-    }
-
-    private async Task CheckCaretakerMeds()
-    {
-        var res = await StockService.PullCaretakerMedicinesAsync();
-        if (res.AddedCount > 0) Ui.Success(res.Message, "New Medicine Received!");
-        else Ui.Info(res.Message, "Caretaker Sync");
-        await LoadData();
-    }
-    private async Task HandleDeleteArchiveItem(WebArchiveOutbox item)
-    {
-        string warning = item.IsUploadedToServer
-            ? $"'{item.MedicineName}' is already backed up on the Web Server. Remove it from your phone?"
-            : $"WARNING: '{item.MedicineName}' has NOT been uploaded to the Web Server yet! Deleting it now will lose this record permanently. Continue?";
-
-        bool ok = await Ui.ConfirmDeleteAsync("Delete History Entry?", warning);
-        if (!ok) return;
-
-        await StockService.DeleteWebArchiveItemAsync(item.Id);
-        Ui.Success($"Removed '{item.MedicineName}' from your mobile archive list.", "Deleted from Phone");
-        await LoadData();
-    }
-
-    private async Task HandleClearUploadedArchive()
-    {
-        int count = webQueue.Count(w => w.IsUploadedToServer);
-        bool ok = await Ui.ConfirmDeleteAsync(
-            "Clear Uploaded History?",
-            $"Remove all {count} uploaded medicine record(s) from your phone? They will remain safely stored on the Web Portal.",
-            "Yes, Clear from Phone");
-        if (!ok) return;
-
-        int removed = await StockService.ClearUploadedWebArchiveAsync();
-        Ui.Success($"Cleared {removed} uploaded record(s) from your phone!", "Phone History Cleaned");
+        ShowBanner(msg);
         await LoadData();
     }
 }

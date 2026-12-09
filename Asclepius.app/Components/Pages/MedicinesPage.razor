@@ -1,0 +1,725 @@
+@page "/medicines"
+@implements IDisposable
+@using MedReminder.Data
+@using Asclepius.App.Services
+@inject AppDatabase Database
+@inject DoseSchedulerService Scheduler
+
+<div class="container py-3" style="max-width: 520px;">
+
+    <!-- TITLE + ADD BUTTON -->
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h3 class="fw-bold mb-0">💊 Medicines</h3>
+            <small class="text-muted">Add, edit and manage your medicines</small>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" @onclick="ToggleAddForm">
+            @(showForm ? "Close" : "+ Add")
+        </button>
+    </div>
+
+    <!-- 5-SECOND BANNER -->
+    @if (!string.IsNullOrEmpty(bannerMessage))
+    {
+        <div @key="bannerVersion" class="alert @(isWarning ? "alert-warning" : "alert-success") small toast-alert">
+            @bannerMessage
+            <div class="toast-progress-bar-5s"></div>
+        </div>
+    }
+
+    <!-- ADD / EDIT FORM -->
+    @if (showForm)
+    {
+        <div class="card shadow-sm border-0 mb-3 bg-light">
+            <div class="card-body">
+                <h6 class="fw-bold mb-3">@(editingId == null ? "Add Medicine" : "Edit Medicine")</h6>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-8">
+                        <label class="form-label small fw-semibold">Medicine Name</label>
+                        <input class="form-control form-control-sm" @bind="fName" placeholder="e.g. Amoxicillin" />
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold">Strength</label>
+                        <input class="form-control form-control-sm" @bind="fStrength" placeholder="500mg" />
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Type</label>
+                        <select class="form-select form-select-sm" @bind="fCategory" @bind:after="OnCategoryChanged" disabled="@(editingId != null)">
+                            <option value="@MedicineCategory.Pill">Pill</option>
+                            <option value="@MedicineCategory.Syrup">Syrup</option>
+                            <option value="@MedicineCategory.Cream">Cream</option>
+                        </select>
+                        @if (editingId != null)
+                        {
+                            <small class="text-muted">Type can't change after saving.</small>
+                        }
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Expire Date</label>
+                        <input type="date" class="form-control form-control-sm" @bind="fExpire" />
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold">Stock (@UnitName(fCategory))</label>
+                        <input type="number" step="0.5" min="0" class="form-control form-control-sm" @bind="fStock" />
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold">Per Intake</label>
+                        <input type="number" step="0.5" min="0.5" class="form-control form-control-sm" @bind="fDose" />
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small fw-semibold">Low Alert At</label>
+                        <input type="number" step="0.5" min="0" class="form-control form-control-sm" @bind="fLow" />
+                    </div>
+                </div>
+
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Intakes / Day</label>
+                        <input type="number" min="1" max="12" class="form-control form-control-sm" @bind="fIntakes" />
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-semibold">Duration (Days)</label>
+                        <input type="number" min="1" class="form-control form-control-sm" @bind="fDuration" />
+                    </div>
+                </div>
+
+                <div class="small text-muted mb-2">
+                    Total prescribed: <strong>@((fIntakes * fDuration * fDose).ToString("0.#")) @UnitName(fCategory)</strong>
+                </div>
+
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold">Prescription</label>
+                    <select class="form-select form-select-sm" @bind="fPrescriptionId">
+                        <option value="">— None —</option>
+                        @foreach (var rx in prescriptions)
+                        {
+                            <option value="@rx.Id">@rx.DoctorName (@rx.IssueDate.ToString("yyyy-MM-dd"))</option>
+                        }
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">Instructions</label>
+                    <input class="form-control form-control-sm" @bind="fInstructions" placeholder="Take after meals" />
+                </div>
+
+                <button type="button" class="btn btn-success btn-sm w-100" @onclick="SaveMedicine">
+                    @(editingId == null ? "Save Medicine" : "Save Changes")
+                </button>
+            </div>
+        </div>
+    }
+
+    <!-- MEDICINE LIST -->
+    @if (meds.Count == 0)
+    {
+        <div class="text-center text-muted py-5">
+            <p>No medicines yet. Tap <strong>+ Add</strong> to create one.</p>
+        </div>
+    }
+    else
+    {
+        @foreach (var med in meds)
+        {
+            var type = GetType(med);
+            var rx = prescriptions.FirstOrDefault(p => p.Id == med.PrescriptionId);
+            bool isLow = med.StockQuantity <= med.LowStockThreshold;
+            bool isExpired = type != null && type.ExpireDate.Date < DateTime.Today;
+
+            <div class="card shadow-sm border-0 mb-3 border-start border-4 @(isLow ? "border-danger" : "border-primary") @(med.IsActive ? "" : "opacity-50")">
+                <div class="card-body">
+                    <div class="d-flex justify-content-between align-items-start mb-2">
+                        <div>
+                            <h5 class="fw-bold mb-0">@med.Name</h5>
+                            <small class="text-muted">@med.Dosage</small>
+                            <div class="mt-1">
+                                <span class="badge bg-info text-dark me-1">@med.Form</span>
+                                @if (isLow)
+                                {
+                                    <span class="badge bg-danger me-1">⚠️ LOW</span>
+                                }
+                                @if (isExpired)
+                                {
+                                    <span class="badge bg-dark me-1">EXPIRED</span>
+                                }
+                            </div>
+                        </div>
+                        <div class="form-check form-switch">
+                            <input class="form-check-input" type="checkbox" role="switch" checked="@med.IsActive"
+                                   @onchange="() => ToggleActive(med.Id)" />
+                            <label class="form-check-label small">@(med.IsActive ? "Active" : "Inactive")</label>
+                        </div>
+                    </div>
+
+                    <div class="small text-muted mb-2">
+                        <div><strong>Stock:</strong> <span class="@(isLow ? "text-danger fw-bold" : "")">@StockText(med)</span>
+                            (alert at @med.LowStockThreshold.ToString("0.##"))</div>
+                        <div><strong>Prescription:</strong> @(rx?.DoctorName ?? "None")
+                            • @med.PrescribedRemaining.ToString("0.#") / @med.PrescribedTotal.ToString("0.#") left</div>
+                        <div><strong>Schedule:</strong> @med.IntakesPerDay/day for @med.DurationDays days</div>
+                        @if (type != null)
+                        {
+                            <div><strong>Expires:</strong> @type.ExpireDate.ToString("yyyy-MM-dd")</div>
+                        }
+                        @if (!string.IsNullOrEmpty(med.Instructions))
+                        {
+                            <div><strong>Info:</strong> @med.Instructions</div>
+                        }
+                    </div>
+
+                                        @{
+                        var medRules = rules.Where(r => r.MedicineId == med.Id).OrderBy(r => r.TimeOfDay).ToList();
+                    }
+                    <div class="p-2 rounded bg-light mb-2 small">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <strong>🔔 Reminders (@medRules.Count)</strong>
+                            <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" @onclick="() => ToggleReminderForm(med.Id)">
+                                @(addingReminderMedId == med.Id ? "Cancel" : "+ Add")
+                            </button>
+                        </div>
+
+                        @if (medRules.Count == 0)
+                        {
+                            <div class="text-muted">No reminders yet.</div>
+                        }
+
+                        @foreach (var r in medRules)
+                        {
+                            <div class="d-flex justify-content-between align-items-center py-1 border-top">
+                                <div class="@(r.IsEnabled ? "" : "text-muted text-decoration-line-through")">
+                                    <strong>@DateTime.Today.Add(r.TimeOfDay).ToString("HH:mm")</strong>
+                                    <span class="ms-1">@DaysText(r.DaysOfWeek)</span>
+                                </div>
+                                <div class="d-flex gap-1">
+                                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" @onclick="() => ToggleRule(r.Id)">@(r.IsEnabled ? "Pause" : "Resume")</button>
+                                    <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" @onclick="() => DeleteRule(r.Id)">🗑️</button>
+                                </div>
+                            </div>
+                        }
+
+                        @if (addingReminderMedId == med.Id)
+                        {
+                            <div class="mt-2 p-2 bg-white border border-primary rounded">
+                                <label class="form-label mb-1 fw-semibold">Time</label>
+                                <input type="time" class="form-control form-control-sm mb-2" @bind="newRuleTime" />
+                                <label class="form-label mb-1 fw-semibold">Days</label>
+                                <div class="d-flex flex-wrap gap-1 mb-2">
+                                    @for (int i = 0; i < 7; i++)
+                                    {
+                                        int bit = 1 << i;
+                                        <button type="button" class="btn btn-sm @((newRuleDays & bit) != 0 ? "btn-primary" : "btn-outline-secondary")" @onclick="() => ToggleDay(bit)">@DayNames[i]</button>
+                                    }
+                                </div>
+                                <button type="button" class="btn btn-success btn-sm w-100" @onclick="() => SaveRule(med.Id)">Save Reminder</button>
+                            </div>
+                        }
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-outline-primary btn-sm flex-fill" @onclick="() => StartEdit(med)">✏️ Edit</button>
+                        <button type="button" class="btn btn-outline-danger btn-sm flex-fill" @onclick="() => AskDelete(med.Id)">
+                            @(deletingId == med.Id ? "Cancel" : "🗑️ Delete")
+                        </button>
+                    </div>
+
+                    @if (deletingId == med.Id)
+                    {
+                        <div class="mt-3 p-2 bg-white border border-danger rounded small">
+                            <div class="fw-bold text-danger mb-1">Delete @med.Name?</div>
+                            <div class="mb-2">Its reminders and upcoming doses will be removed too. Past history stays.</div>
+                            <button type="button" class="btn btn-danger btn-sm w-100" @onclick="() => ConfirmDelete(med.Id)">Yes, delete</button>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private List<Medicine> meds = new();
+    private List<MedicineType> types = new();
+    private List<Prescription> prescriptions = new();
+
+    // Banner
+    private string bannerMessage = "";
+    private bool isWarning = false;
+    private int bannerVersion = 0;
+    private CancellationTokenSource? _bannerCts;
+
+    // Form state
+    private bool showForm = false;
+    private Guid? editingId;
+    private Guid? deletingId;
+
+    private string fName = "";
+    private string fStrength = "500mg";
+    private MedicineCategory fCategory = MedicineCategory.Pill;
+    private DateTime fExpire = DateTime.Today.AddYears(1);
+    private decimal fStock = 20;
+    private decimal fDose = 1;
+    private decimal fLow = 5;
+    private int fIntakes = 3;
+    private int fDuration = 7;
+    private string fPrescriptionId = "";
+    private string fInstructions = "";
+
+    
+    // Reminder rules
+    private List<Reminder> rules = new();
+    private Guid? addingReminderMedId;
+    private TimeOnly newRuleTime = new TimeOnly(8, 0);
+    private int newRuleDays = 127;
+    private static readonly string[] DayNames = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadAll();
+    }
+
+    private async Task LoadAll()
+    {
+        var db = await Database.GetAsync();
+        meds = (await db.Table<Medicine>().Where(m => !m.IsDeleted).ToListAsync())
+            .OrderBy(m => m.Name).ToList();
+        types = await db.Table<MedicineType>().ToListAsync();
+        prescriptions = (await db.Table<Prescription>().Where(p => !p.IsDeleted).ToListAsync())
+            .OrderByDescending(p => p.IssueDate).ToList();
+
+                rules = await db.Table<Reminder>().Where(r => !r.IsDeleted).ToListAsync();
+    }
+
+    // ---------- Form open / close ----------
+
+    private void ToggleAddForm()
+    {
+        if (showForm)
+        {
+            showForm = false;
+            editingId = null;
+            return;
+        }
+        ResetForm();
+        showForm = true;
+    }
+
+    private void ResetForm()
+    {
+        editingId = null;
+        deletingId = null;
+        fName = "";
+        fStrength = "500mg";
+        fCategory = MedicineCategory.Pill;
+        fExpire = DateTime.Today.AddYears(1);
+        fStock = 20;
+        fDose = 1;
+        fLow = 5;
+        fIntakes = 3;
+        fDuration = 7;
+        fPrescriptionId = "";
+        fInstructions = "";
+    }
+
+    private void StartEdit(Medicine m)
+    {
+        var type = GetType(m);
+        editingId = m.Id;
+        deletingId = null;
+        showForm = true;
+
+        fName = m.Name;
+        fStrength = m.Dosage.Split(" • ")[0];
+        fCategory = type?.Category ?? (Enum.TryParse<MedicineCategory>(m.Form, out var c) ? c : MedicineCategory.Pill);
+        fExpire = type?.ExpireDate ?? DateTime.Today.AddYears(1);
+        fStock = m.StockQuantity;
+        fDose = m.DoseAmount;
+        fLow = m.LowStockThreshold;
+        fIntakes = Math.Max(1, m.IntakesPerDay);
+        fDuration = Math.Max(1, m.DurationDays);
+        fPrescriptionId = m.PrescriptionId?.ToString() ?? "";
+        fInstructions = m.Instructions ?? "";
+    }
+
+    private void OnCategoryChanged()
+    {
+        if (editingId != null) return;
+        fDose = fCategory == MedicineCategory.Syrup ? 5 : 1;
+        fStock = fCategory == MedicineCategory.Syrup ? 100 : (fCategory == MedicineCategory.Cream ? 30 : 20);
+        fLow = fCategory == MedicineCategory.Syrup ? 20 : 5;
+    }
+
+    // ---------- Save (add or edit) ----------
+
+    private async Task SaveMedicine()
+    {
+        if (string.IsNullOrWhiteSpace(fName))
+        {
+            ShowBanner("Please enter a medicine name.", true);
+            return;
+        }
+        if (fDose <= 0 || fIntakes < 1 || fDuration < 1 || fStock < 0)
+        {
+            ShowBanner("Please check the numbers (per intake, intakes/day, days, stock).", true);
+            return;
+        }
+
+        var db = await Database.GetAsync();
+        Guid? rxId = Guid.TryParse(fPrescriptionId, out var parsed) ? parsed : null;
+        string name = fName.Trim();
+        string dosage = $"{fStrength.Trim()} • {fDose:0.#} {UnitName(fCategory)}";
+        decimal total = fIntakes * fDuration * fDose;
+        bool isEdit = editingId != null;
+        Guid medId = editingId ?? Guid.Empty;
+
+        await db.RunInTransactionAsync(conn =>
+        {
+            if (!isEdit)
+            {
+                // ---- ADD: MedicineType + subtype (same Id) + Medicine ----
+                Guid typeId = Guid.NewGuid();
+                var baseType = new MedicineType { MId = typeId, MedicineName = name, ExpireDate = fExpire, Category = fCategory };
+                baseType.Touch();
+                conn.Insert(baseType);
+
+                if (fCategory == MedicineCategory.Pill)
+                {
+                    var pill = new Pill { MId = typeId, MedicineName = name, ExpireDate = fExpire, NumberOfIntakes = (int)fStock };
+                    pill.Touch();
+                    conn.Insert(pill);
+                }
+                else if (fCategory == MedicineCategory.Syrup)
+                {
+                    var syrup = new Syrup { MId = typeId, MedicineName = name, ExpireDate = fExpire, Cc = fStock };
+                    syrup.Touch();
+                    conn.Insert(syrup);
+                }
+                else
+                {
+                    var cream = new Cream { MId = typeId, MedicineName = name, ExpireDate = fExpire };
+                    cream.Touch();
+                    conn.Insert(cream);
+                }
+
+                var med = new Medicine
+                {
+                    MedicineTypeId = typeId,
+                    PrescriptionId = rxId,
+                    Name = name,
+                    Form = fCategory.ToString(),
+                    Dosage = dosage,
+                    Instructions = fInstructions,
+                    StartDate = DateTime.Today,
+                    EndDate = DateTime.Today.AddDays(fDuration),
+                    IsActive = true,
+                    StockQuantity = fStock,
+                    LowStockThreshold = fLow,
+                    DoseAmount = fDose,
+                    IntakesPerDay = fIntakes,
+                    DurationDays = fDuration,
+                    PrescribedTotal = total,
+                    PrescribedRemaining = total
+                };
+                med.Touch();
+                conn.Insert(med);
+                medId = med.Id;
+            }
+            else
+            {
+                // ---- EDIT: update Medicine + MedicineType + subtype ----
+                var med = conn.Find<Medicine>(medId);
+                if (med == null) return;
+
+                decimal consumed = Math.Max(0, med.PrescribedTotal - med.PrescribedRemaining);
+
+                med.PrescriptionId = rxId;
+                med.Name = name;
+                med.Dosage = dosage;
+                med.Instructions = fInstructions;
+                med.EndDate = med.StartDate.AddDays(fDuration);
+                med.StockQuantity = fStock;
+                med.LowStockThreshold = fLow;
+                med.DoseAmount = fDose;
+                med.IntakesPerDay = fIntakes;
+                med.DurationDays = fDuration;
+                med.PrescribedTotal = total;
+                med.PrescribedRemaining = Math.Max(0, total - consumed);   // keep what was already used
+                med.Touch();
+                conn.Update(med);
+
+                var baseType = conn.Find<MedicineType>(med.MedicineTypeId);
+                if (baseType != null)
+                {
+                    baseType.MedicineName = name;
+                    baseType.ExpireDate = fExpire;
+                    baseType.Touch();
+                    conn.Update(baseType);
+                }
+
+                if (fCategory == MedicineCategory.Pill)
+                {
+                    var pill = conn.Find<Pill>(med.MedicineTypeId);
+                    if (pill != null)
+                    {
+                        pill.MedicineName = name;
+                        pill.ExpireDate = fExpire;
+                        pill.NumberOfIntakes = (int)fStock;
+                        pill.Touch();
+                        conn.Update(pill);
+                    }
+                }
+                else if (fCategory == MedicineCategory.Syrup)
+                {
+                    var syrup = conn.Find<Syrup>(med.MedicineTypeId);
+                    if (syrup != null)
+                    {
+                        syrup.MedicineName = name;
+                        syrup.ExpireDate = fExpire;
+                        syrup.Cc = fStock;
+                        syrup.Touch();
+                        conn.Update(syrup);
+                    }
+                }
+                else
+                {
+                    var cream = conn.Find<Cream>(med.MedicineTypeId);
+                    if (cream != null)
+                    {
+                        cream.MedicineName = name;
+                        cream.ExpireDate = fExpire;
+                        cream.Touch();
+                        conn.Update(cream);
+                    }
+                }
+            }
+        });
+
+        await ActivityLogger.LogAsync(db,
+            isEdit ? ActivityAction.MedicineEdited : ActivityAction.MedicineAdded,
+            "Medicine", medId,
+            isEdit ? $"Edited medicine '{name}'." : $"Added medicine '{name}'.");
+
+        showForm = false;
+        editingId = null;
+        ShowBanner(isEdit ? "Changes saved." : "Medicine added.");
+        await LoadAll();
+    }
+
+    // ---------- Active toggle ----------
+
+    private async Task ToggleActive(Guid medicineId)
+    {
+        var db = await Database.GetAsync();
+        var med = await db.FindAsync<Medicine>(medicineId);
+        if (med == null) return;
+
+        med.IsActive = !med.IsActive;
+        med.Touch();
+        await db.UpdateAsync(med);
+
+        await ActivityLogger.LogAsync(db, ActivityAction.MedicineEdited, "Medicine", med.Id,
+            $"Set '{med.Name}' {(med.IsActive ? "active" : "inactive")}.");
+
+        await Scheduler.SyncPendingDosesAndAlarmsAsync();
+        ShowBanner($"{med.Name} is now {(med.IsActive ? "active" : "inactive")}.");
+        await LoadAll();
+    }
+
+    // ---------- Delete (soft delete) ----------
+
+    private void AskDelete(Guid medicineId)
+    {
+        deletingId = deletingId == medicineId ? null : medicineId;
+    }
+
+    private async Task ConfirmDelete(Guid medicineId)
+    {
+        var db = await Database.GetAsync();
+        string name = "";
+
+        await db.RunInTransactionAsync(conn =>
+        {
+            var med = conn.Find<Medicine>(medicineId);
+            if (med == null) return;
+            name = med.Name;
+
+            med.IsDeleted = true;
+            med.IsActive = false;
+            med.Touch();
+            conn.Update(med);
+
+            var rules = conn.Table<Reminder>().Where(r => !r.IsDeleted && r.MedicineId == medicineId).ToList();
+            foreach (var r in rules)
+            {
+                r.IsDeleted = true;
+                r.IsEnabled = false;
+                r.Touch();
+                conn.Update(r);
+            }
+
+            var upcoming = conn.Table<DoseLog>().Where(d => !d.IsDeleted && d.MedicineId == medicineId).ToList()
+                .Where(d => d.Status == DoseStatus.Pending || d.Status == DoseStatus.Snoozed);
+            foreach (var d in upcoming)
+            {
+                d.IsDeleted = true;
+                d.Touch();
+                conn.Update(d);
+            }
+        });
+
+        await ActivityLogger.LogAsync(db, ActivityAction.MedicineDeleted, "Medicine", medicineId,
+            $"Deleted medicine '{name}'.");
+
+        deletingId = null;
+        await Scheduler.SyncPendingDosesAndAlarmsAsync();
+        ShowBanner($"{name} deleted.");
+        await LoadAll();
+    }
+
+    // ---------- Reminder rules ----------
+
+    private void ToggleReminderForm(Guid medicineId)
+    {
+        if (addingReminderMedId == medicineId)
+        {
+            addingReminderMedId = null;
+            return;
+        }
+        addingReminderMedId = medicineId;
+        newRuleTime = new TimeOnly(8, 0);
+        newRuleDays = 127;
+    }
+
+    private void ToggleDay(int bit)
+    {
+        newRuleDays ^= bit;   // flips that weekday on/off
+    }
+
+    private async Task SaveRule(Guid medicineId)
+    {
+        if (newRuleDays == 0)
+        {
+            ShowBanner("Pick at least one day.", true);
+            return;
+        }
+
+        await Scheduler.AddReminderAsync(medicineId, newRuleTime.ToTimeSpan(), newRuleDays);
+        addingReminderMedId = null;
+        ShowBanner("Reminder saved.");
+        await LoadAll();
+    }
+
+        private async Task ToggleRule(Guid reminderId)
+    {
+        var db = await Database.GetAsync();
+        var rule = await db.FindAsync<Reminder>(reminderId);
+        if (rule == null) return;
+
+        rule.IsEnabled = !rule.IsEnabled;
+        rule.Touch();
+        await db.UpdateAsync(rule);
+
+        await ActivityLogger.LogAsync(db, ActivityAction.ReminderChanged, "Reminder", rule.Id,
+            $"Reminder {(rule.IsEnabled ? "resumed" : "paused")}.");
+
+        await Scheduler.SyncPendingDosesAndAlarmsAsync();
+        await LoadAll();
+    }
+
+    private async Task DeleteRule(Guid reminderId)
+    {
+        var db = await Database.GetAsync();
+        var rule = await db.FindAsync<Reminder>(reminderId);
+        if (rule == null) return;
+
+        rule.IsDeleted = true;
+        rule.IsEnabled = false;
+        rule.Touch();
+        await db.UpdateAsync(rule);
+
+        // Also remove this reminder's upcoming doses so they don't ring any more
+        var upcoming = (await db.Table<DoseLog>().Where(d => !d.IsDeleted && d.ReminderId == reminderId).ToListAsync())
+            .Where(d => d.Status == DoseStatus.Pending || d.Status == DoseStatus.Snoozed);
+        foreach (var d in upcoming)
+        {
+            d.IsDeleted = true;
+            d.Touch();
+            await db.UpdateAsync(d);
+        }
+
+        await ActivityLogger.LogAsync(db, ActivityAction.ReminderDeleted, "Reminder", rule.Id, "Reminder deleted.");
+
+        await Scheduler.SyncPendingDosesAndAlarmsAsync();
+        ShowBanner("Reminder deleted.");
+        await LoadAll();
+    }
+
+    private static string DaysText(int mask)
+    {
+        if (mask == 127) return "Every day";
+        if (mask == 31) return "Mon–Fri";
+
+        var days = new List<string>();
+        for (int i = 0; i < 7; i++)
+            if ((mask & (1 << i)) != 0) days.Add(DayNames[i]);
+        return string.Join(", ", days);
+    }
+
+    // ---------- Helpers ----------
+
+    private MedicineType? GetType(Medicine m) => types.FirstOrDefault(t => t.MId == m.MedicineTypeId);
+
+    private static string UnitName(MedicineCategory c) => c switch
+    {
+        MedicineCategory.Pill => "pills",
+        MedicineCategory.Syrup => "cc",
+        _ => "apps"
+    };
+
+    private static string StockText(Medicine m) => m.Form switch
+    {
+        "Pill" => $"{m.StockQuantity:0.##} pills",
+        "Syrup" => $"{m.StockQuantity:0.#} cc",
+        _ => $"{m.StockQuantity:0.##} applications"
+    };
+
+    private void ShowBanner(string message, bool warning = false)
+    {
+        _bannerCts?.Cancel();
+        _bannerCts?.Dispose();
+        _bannerCts = new CancellationTokenSource();
+        var token = _bannerCts.Token;
+
+        bannerMessage = message;
+        isWarning = warning;
+        bannerVersion++;
+
+        _ = AutoHideBannerAsync(token);
+    }
+
+    private async Task AutoHideBannerAsync(CancellationToken token)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(5), token);
+            await InvokeAsync(() =>
+            {
+                bannerMessage = "";
+                StateHasChanged();
+            });
+        }
+        catch (TaskCanceledException) { }
+    }
+
+    public void Dispose()
+    {
+        _bannerCts?.Cancel();
+        _bannerCts?.Dispose();
+    }
+}
