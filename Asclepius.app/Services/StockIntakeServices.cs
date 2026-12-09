@@ -74,10 +74,27 @@ public class StockIntakeService
             ? "http://10.0.2.2:5123"
             : "https://localhost:7131";
 
+    private async Task<string?> GetLiveUserEmailAsync()
+    {
+        if (_auth.CurrentUserId.HasValue)
+        {
+            var db = await _database.GetAsync();
+            var acc = await db.FindAsync<LocalAccount>(_auth.CurrentUserId.Value);
+            if (!string.IsNullOrWhiteSpace(acc?.Email))
+                return acc.Email.Trim();
+        }
+        return _auth.CurrentUserEmail?.Trim();
+    }
+
     public async Task<List<MedicineStockView>> GetStockListAsync()
     {
         var db = await _database.GetAsync();
-        var meds = await db.Table<Medicine>().Where(m => !m.IsDeleted && m.IsActive).ToListAsync();
+        var uid = _auth.CurrentUserId;
+
+        var meds = (await db.Table<Medicine>().Where(m => !m.IsDeleted && m.IsActive).ToListAsync())
+            .Where(m => uid.HasValue && m.OwnerUserId == uid.Value)
+            .ToList();
+
         var types = await db.Table<MedicineType>().Where(t => !t.IsDeleted).ToListAsync();
         var pills = await db.Table<Pill>().ToListAsync();
         var syrups = await db.Table<Syrup>().ToListAsync();
@@ -153,6 +170,8 @@ public class StockIntakeService
         Guid? chronicConditionId = null)
     {
         var db = await _database.GetAsync();
+        var uid = _auth.CurrentUserId;
+
         bool ongoing = isChronic || chronicConditionId.HasValue;
         int safeIntakes = Math.Max(1, intakesPerDay);
         int safeDays = ongoing ? 0 : Math.Max(1, durationDays);
@@ -174,6 +193,7 @@ public class StockIntakeService
         {
             var rx = new Prescription
             {
+                OwnerUserId = uid,
                 DoctorName = string.IsNullOrWhiteSpace(doctorName) ? "General Physician" : doctorName.Trim(),
                 IssueDate = DateTime.Today,
                 Notes = instructions
@@ -184,6 +204,7 @@ public class StockIntakeService
             Guid typeId = Guid.NewGuid();
             var baseType = new MedicineType
             {
+                OwnerUserId = uid,
                 MId = typeId,
                 MedicineName = name.Trim(),
                 ExpireDate = expireDate,
@@ -196,6 +217,7 @@ public class StockIntakeService
             {
                 var pill = new Pill
                 {
+                    OwnerUserId = uid,
                     MId = typeId,
                     MedicineName = name.Trim(),
                     ExpireDate = expireDate,
@@ -208,6 +230,7 @@ public class StockIntakeService
             {
                 var syrup = new Syrup
                 {
+                    OwnerUserId = uid,
                     MId = typeId,
                     MedicineName = name.Trim(),
                     ExpireDate = expireDate,
@@ -220,6 +243,7 @@ public class StockIntakeService
             {
                 var cream = new Cream
                 {
+                    OwnerUserId = uid,
                     MId = typeId,
                     MedicineName = name.Trim(),
                     ExpireDate = expireDate
@@ -230,6 +254,7 @@ public class StockIntakeService
 
             var med = new Medicine
             {
+                OwnerUserId = uid,
                 MedicineTypeId = typeId,
                 PrescriptionId = rx.Id,
                 ChronicConditionId = chronicConditionId,
@@ -329,6 +354,7 @@ public class StockIntakeService
             {
                 var log = new DoseLog
                 {
+                    OwnerUserId = med.OwnerUserId ?? _auth.CurrentUserId,
                     MedicineId = med.Id,
                     MedicineName = med.Name,
                     Dosage = med.Dosage,
@@ -468,7 +494,7 @@ public class StockIntakeService
             var med = await db.FindAsync<Medicine>(medicineId);
             if (med == null) return "Medicine not found.";
 
-            var email = _auth.CurrentUserEmail ?? "student@gmail.com";
+            var email = (await GetLiveUserEmailAsync()) ?? "student@gmail.com";
             var uploadUrl = string.IsNullOrWhiteSpace(webServerUploadUrl)
                 ? $"{GetServerBaseUrl()}/api/WebArchive/upload"
                 : webServerUploadUrl;
@@ -544,24 +570,36 @@ public class StockIntakeService
     public async Task<List<WebArchiveOutbox>> GetWebArchiveQueueAsync()
     {
         var db = await _database.GetAsync();
-        return await db.Table<WebArchiveOutbox>()
+        var email = await GetLiveUserEmailAsync();
+        if (string.IsNullOrWhiteSpace(email))
+            return new List<WebArchiveOutbox>();
+
+        var all = await db.Table<WebArchiveOutbox>()
             .OrderByDescending(w => w.DateFinished)
             .ToListAsync();
+
+        return all
+            .Where(w => w.ClientEmail.Equals(email, StringComparison.OrdinalIgnoreCase))
+            .ToList();
     }
 
     public async Task<(int SentCount, string Message)> SyncWebArchiveQueueAsync(bool forceResendAll = false)
     {
+        var email = await GetLiveUserEmailAsync();
+        if (string.IsNullOrWhiteSpace(email))
+            return (0, "Please log in first.");
+
         var db = await _database.GetAsync();
+        var userItems = await GetWebArchiveQueueAsync();
         var pending = forceResendAll
-            ? await db.Table<WebArchiveOutbox>().ToListAsync()
-            : await db.Table<WebArchiveOutbox>().Where(w => !w.IsUploadedToServer).ToListAsync();
+            ? userItems
+            : userItems.Where(w => !w.IsUploadedToServer).ToList();
 
         if (pending.Count == 0)
             return (0, "No archive items to send.");
 
-        var email = (await GetLiveUserEmailAsync()) ?? "student@gmail.com";
         int sent = 0;
-
+        string lastError = "";
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
         var url = $"{GetServerBaseUrl()}/api/WebArchive/upload";
 
@@ -586,13 +624,38 @@ public class StockIntakeService
                     await db.UpdateAsync(item);
                     sent++;
                 }
+                else
+                {
+                    lastError = $"HTTP {(int)res.StatusCode}: {await res.Content.ReadAsStringAsync()}";
+                }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                lastError = ex.Message;
+            }
         }
 
         return sent > 0
             ? (sent, $"Uploaded {sent} archive item(s) to Web Server for '{email}'!")
-            : (0, $"Could not upload to {GetServerBaseUrl()}. Make sure the Server is running!");
+            : (0, $"Sync failed ({url}): {lastError}");
+    }
+
+    public async Task DeleteWebArchiveItemAsync(Guid outboxId)
+    {
+        var db = await _database.GetAsync();
+        await db.DeleteAsync<WebArchiveOutbox>(outboxId);
+    }
+
+    public async Task<int> ClearUploadedWebArchiveAsync()
+    {
+        var db = await _database.GetAsync();
+        var userItems = await GetWebArchiveQueueAsync();
+        var uploaded = userItems.Where(w => w.IsUploadedToServer).ToList();
+
+        foreach (var item in uploaded)
+            await db.DeleteAsync<WebArchiveOutbox>(item.Id);
+
+        return uploaded.Count;
     }
 
     public async Task<(int AddedCount, string Message)> PullCaretakerMedicinesAsync()
@@ -637,10 +700,16 @@ public class StockIntakeService
     public async Task<List<ChronicCondition>> GetAllChronicConditionsAsync()
     {
         var db = await _database.GetAsync();
-        return await db.Table<ChronicCondition>()
+        var uid = _auth.CurrentUserId;
+
+        var list = await db.Table<ChronicCondition>()
             .Where(c => !c.IsDeleted)
-            .OrderBy(c => c.ConditionName)
             .ToListAsync();
+
+        return list
+            .Where(c => uid.HasValue && c.OwnerUserId == uid.Value)
+            .OrderBy(c => c.ConditionName)
+            .ToList();
     }
 
     public async Task<List<ChronicConditionView>> GetChronicConditionsWithMedsAsync()
@@ -660,6 +729,7 @@ public class StockIntakeService
         var db = await _database.GetAsync();
         var item = new ChronicCondition
         {
+            OwnerUserId = _auth.CurrentUserId,
             ConditionName = name.Trim(),
             DiagnosedDate = diagnosedDate,
             Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim()
@@ -702,16 +772,5 @@ public class StockIntakeService
             med.Touch();
             await db.UpdateAsync(med);
         }
-    }
-    private async Task<string?> GetLiveUserEmailAsync()
-    {
-        if (_auth.CurrentUserId.HasValue)
-        {
-            var db = await _database.GetAsync();
-            var acc = await db.FindAsync<LocalAccount>(_auth.CurrentUserId.Value);
-            if (!string.IsNullOrWhiteSpace(acc?.Email))
-                return acc.Email.Trim();
-        }
-        return _auth.CurrentUserEmail?.Trim();
     }
 }

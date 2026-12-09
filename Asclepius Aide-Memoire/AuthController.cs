@@ -15,6 +15,7 @@ namespace Asclepius_Aide_Memoire.Controllers
         private readonly UserManager<IdentityUser> _userManager;
         private readonly RoleManager<IdentityRole> _roleManager;
         private readonly IConfiguration _config;
+        private IdentityUser user;
 
         public AuthController(
             UserManager<IdentityUser> userManager,
@@ -30,19 +31,26 @@ namespace Asclepius_Aide_Memoire.Controllers
         [HttpPost("register")]
         public async Task<IActionResult> Register([FromBody] RegisterDto dto)
         {
-            var userExists = await _userManager.FindByEmailAsync(dto.Email)
-                             ?? await _userManager.FindByNameAsync(dto.Username);
+  var userExists = await _userManager.FindByEmailAsync(dto.Email.Trim())
+                 ?? await _userManager.FindByNameAsync(dto.Username.Trim());
 
-            if (userExists != null)
-                return BadRequest(new AuthResponseDto { IsSuccess = false, Message = "Username or Email already in use." });
+if (userExists != null)
+{
+    // If Caretaker created a placeholder earlier, upgrade it with the user's real credentials!
+    if (await _userManager.CheckPasswordAsync(userExists, "TempClientPass123!"))
+    {
+        userExists.UserName = dto.Username.Trim();
+        await _userManager.UpdateAsync(userExists);
+        await _userManager.RemovePasswordAsync(userExists);
+        var passRes = await _userManager.AddPasswordAsync(userExists, dto.Password);
+        if (!passRes.Succeeded)
+            return BadRequest(new AuthResponseDto { IsSuccess = false, Message = string.Join("; ", passRes.Errors.Select(e => e.Description)) });
 
-            var user = new IdentityUser
-            {
-                UserName = dto.Username,
-                Email = dto.Email,
-                EmailConfirmed = true
-            };
+        return Ok(new AuthResponseDto { IsSuccess = true, Message = "Account synced with Web Server!" });
+    }
 
+    return BadRequest(new AuthResponseDto { IsSuccess = false, Message = "Username or Email already in use." });
+}
             var result = await _userManager.CreateAsync(user, dto.Password);
             if (!result.Succeeded)
                 return BadRequest(new AuthResponseDto { IsSuccess = false, Message = string.Join("; ", result.Errors.Select(e => e.Description)) });
@@ -75,6 +83,7 @@ namespace Asclepius_Aide_Memoire.Controllers
                 IsSuccess = true,
                 Token = token,
                 Username = user.UserName,
+                Email = user.Email,
                 Role = userRole,
                 Message = "Login successful."
             });

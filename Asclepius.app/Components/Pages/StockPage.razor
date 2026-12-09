@@ -317,6 +317,42 @@
         @if (showWebQueue)
         {
             <div class="mt-2">
+                @if (showWebQueue)
+                {
+                    int uploadedCount = webQueue.Count(w => w.IsUploadedToServer);
+                    @if (uploadedCount > 0)
+                    {
+                        <button type="button" class="btn btn-outline-danger btn-sm w-100 mt-2" @onclick="HandleClearUploadedArchive">
+                            🧹 Delete Uploaded History from Phone (@uploadedCount)
+                        </button>
+                    }
+
+                    <div class="mt-2">
+                        @foreach (var w in webQueue)
+                        {
+                            <div class="card shadow-sm border-0 mb-2">
+                                <div class="card-body py-2 px-3 small">
+                                    <div class="d-flex justify-content-between align-items-center">
+                                        <strong>@w.MedicineName</strong>
+                                        <div class="d-flex align-items-center gap-2">
+                                            <span class="badge @(w.IsUploadedToServer ? "bg-success" : "bg-secondary")">
+                                                @(w.IsUploadedToServer ? "Uploaded" : "Queued for Web")
+                                            </span>
+                                            <button type="button"
+                                                    class="btn btn-outline-danger btn-sm py-0 px-2"
+                                                    title="Delete from phone"
+                                                    @onclick="() => HandleDeleteArchiveItem(w)">
+                                                🗑️
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div class="text-muted">Used: @w.DateOfUse.ToString("yyyy-MM-dd") → Finished: @w.DateFinished.ToString("yyyy-MM-dd")</div>
+                                    <div class="mt-1"><strong>Note:</strong> @w.Note</div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
                 @foreach (var w in webQueue)
                 {
                     <div class="card shadow-sm border-0 mb-2">
@@ -550,6 +586,33 @@
         var res = await StockService.PullCaretakerMedicinesAsync();
         if (res.AddedCount > 0) Ui.Success(res.Message, "New Medicine Received!");
         else Ui.Info(res.Message, "Caretaker Sync");
+        await LoadData();
+    }
+    private async Task HandleDeleteArchiveItem(WebArchiveOutbox item)
+    {
+        string warning = item.IsUploadedToServer
+            ? $"'{item.MedicineName}' is already backed up on the Web Server. Remove it from your phone?"
+            : $"WARNING: '{item.MedicineName}' has NOT been uploaded to the Web Server yet! Deleting it now will lose this record permanently. Continue?";
+
+        bool ok = await Ui.ConfirmDeleteAsync("Delete History Entry?", warning);
+        if (!ok) return;
+
+        await StockService.DeleteWebArchiveItemAsync(item.Id);
+        Ui.Success($"Removed '{item.MedicineName}' from your mobile archive list.", "Deleted from Phone");
+        await LoadData();
+    }
+
+    private async Task HandleClearUploadedArchive()
+    {
+        int count = webQueue.Count(w => w.IsUploadedToServer);
+        bool ok = await Ui.ConfirmDeleteAsync(
+            "Clear Uploaded History?",
+            $"Remove all {count} uploaded medicine record(s) from your phone? They will remain safely stored on the Web Portal.",
+            "Yes, Clear from Phone");
+        if (!ok) return;
+
+        int removed = await StockService.ClearUploadedWebArchiveAsync();
+        Ui.Success($"Cleared {removed} uploaded record(s) from your phone!", "Phone History Cleaned");
         await LoadData();
     }
 }

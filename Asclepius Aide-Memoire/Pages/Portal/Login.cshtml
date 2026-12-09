@@ -2,65 +2,141 @@
 @model Asclepius_Aide_Memoire.Pages.Portal.LoginModel
 @{
     Layout = "_Layout";
-    ViewData["Title"] = "Web Portal Login";
+    ViewData["Title"] = "Web Portal Auth";
 }
 
-<div class="row justify-content-center mt-4">
-    <div class="col-md-5">
-        <div class="card shadow-sm p-4">
-            <div class="text-center mb-3">
-                <div style="font-size: 2.5rem;">⚕️</div>
-                <h3 class="fw-bold mb-0">Asclepius Web Portal</h3>
-                <small class="text-muted">For Doctors, Caretakers & Read-Only Patient Archive</small>
-            </div>
+<style>
+    .portal-auth-card {
+        max-width: 420px;
+        margin: 24px auto;
+        padding: 28px;
+        background: #ffffff;
+        border-radius: 18px;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
+    }
 
-            @if (!string.IsNullOrEmpty(Model.ErrorMessage))
-            {
-                <div class="alert alert-danger small">@Model.ErrorMessage</div>
+    .portal-tabs {
+        display: flex;
+        background: #f1f5f9;
+        padding: 4px;
+        border-radius: 10px;
+        margin-bottom: 20px;
+        gap: 4px;
+    }
+
+        .portal-tabs a {
+            flex: 1;
+            text-align: center;
+            padding: 9px 8px;
+            border-radius: 8px;
+            font-weight: 600;
+            font-size: 14px;
+            color: #64748b;
+            text-decoration: none;
+        }
+
+            .portal-tabs a.active {
+                background: #ffffff;
+                color: #0284c7;
+                box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
             }
-            @if (!string.IsNullOrEmpty(Model.SuccessMessage))
-            {
-                <div class="alert alert-success small">@Model.SuccessMessage</div>
-            }
+</style>
 
-            <!-- LOGIN FORM -->
-            <form method="post" asp-page-handler="Login" class="mb-4">
-                <h5 class="fw-bold mb-2">Sign In</h5>
-                <div class="mb-2">
-                    <label class="form-label small fw-semibold">Username or Email</label>
-                    <input name="UsernameOrEmail" class="form-control form-control-sm" required />
-                </div>
-                <div class="mb-3">
-                    <label class="form-label small fw-semibold">Password</label>
-                    <input name="Password" type="password" class="form-control form-control-sm" required />
-                </div>
-                <button type="submit" class="btn btn-primary w-100">Log In to Web Portal</button>
-            </form>
-
-            <hr />
-
-            <!-- REGISTER WEB ROLE FORM -->
-            <form method="post" asp-page-handler="Register">
-                <h6 class="fw-bold mb-2">Create Web Account (Doctor / Caretaker / Patient)</h6>
-                <div class="mb-2">
-                    <input name="RegUsername" class="form-control form-control-sm" placeholder="Username" required />
-                </div>
-                <div class="mb-2">
-                    <input name="RegEmail" type="email" class="form-control form-control-sm" placeholder="Email Address" required />
-                </div>
-                <div class="mb-2">
-                    <input name="RegPassword" type="password" class="form-control form-control-sm" placeholder="Password (min 6 chars)" required />
-                </div>
-                <div class="mb-3">
-                    <label class="form-label small fw-semibold">Account Role</label>
-                    <select name="RegRole" class="form-select form-select-sm">
-                        <option value="doctor">Doctor (Web Only - Read-Only Archive)</option>
-                        <option value="caretaker">Caretaker (Web Only - View + Push Medicines)</option>
-                        <option value="user">Patient (Read-Only Archive View)</option>
-                    </select>
-                </div>
-                <button type="submit" class="btn btn-outline-success btn-sm w-100">Create Account</button>
-            </form>
-        </div>
+<div class="portal-auth-card">
+    <div class="text-center mb-3">
+        <div style="font-size: 2.5rem;">⚕️</div>
+        <h3 class="fw-bold mb-0">Asclepius Web Portal</h3>
+        <small class="text-muted">Doctors, Caretakers & Read-Only Patient Archive</small>
     </div>
+
+    <!-- CLEAN SEPARATED TABS (Matches Phone App!) -->
+    <div class="portal-tabs">
+        <a href="/Portal/Login?tab=login" class="@(Model.ActiveTab == "login" ? "active" : "")">Log In</a>
+        <a href="/Portal/Login?tab=register" class="@(Model.ActiveTab == "register" ? "active" : "")">Sign Up</a>
+        <a href="/Portal/Login?tab=forgot" class="@(Model.ActiveTab == "forgot" ? "active" : "")">Forgot</a>
+    </div>
+
+    @if (!string.IsNullOrEmpty(Model.ErrorMessage))
+    {
+        <div class="alert alert-danger small text-center">@Model.ErrorMessage</div>
+    }
+    @if (!string.IsNullOrEmpty(Model.SuccessMessage))
+    {
+        <div class="alert alert-success small text-center">@Model.SuccessMessage</div>
+    }
+
+    <!-- 1. LOG IN TAB -->
+    @if (Model.ActiveTab == "login")
+    {
+        <form method="post" asp-page-handler="Login">
+            <div class="mb-3">
+                <label class="form-label small fw-semibold">Username or Email</label>
+                <input name="UsernameOrEmail" value="@Model.PrefillLogin" class="form-control" placeholder="e.g. doctor1 or name@domain.com" required />
+            </div>
+            <div class="mb-3">
+                <label class="form-label small fw-semibold">Password</label>
+                <input name="Password" type="password" class="form-control" placeholder="••••••••" required />
+            </div>
+            <button type="submit" class="btn btn-primary w-100">Log In to Web Portal</button>
+        </form>
+    }
+
+    <!-- 2. SIGN UP TAB -->
+    @if (Model.ActiveTab == "register")
+    {
+        <form method="post" asp-page-handler="Register">
+            <div class="mb-2">
+                <label class="form-label small fw-semibold">Username</label>
+                <input name="RegUsername" class="form-control" placeholder="Choose a username" required />
+            </div>
+            <div class="mb-2">
+                <label class="form-label small fw-semibold">Email Address</label>
+                <input name="RegEmail" type="email" class="form-control" placeholder="name@domain.com" required />
+            </div>
+            <div class="mb-2">
+                <label class="form-label small fw-semibold">Password</label>
+                <input name="RegPassword" type="password" class="form-control" placeholder="Min. 6 characters" required />
+            </div>
+            <div class="mb-3">
+                <label class="form-label small fw-semibold">Account Role</label>
+                <select name="RegRole" class="form-select">
+                    <option value="doctor">Doctor (Web Only - Read-Only Archive)</option>
+                    <option value="caretaker">Caretaker (Web Only - View + Push Medicines)</option>
+                    <option value="user">Patient (Read-Only Archive View)</option>
+                </select>
+            </div>
+            <button type="submit" class="btn btn-success w-100">Create Account</button>
+        </form>
+    }
+
+    <!-- 3. FORGOT / RESET PASSWORD TAB (2-Step) -->
+    @if (Model.ActiveTab == "forgot")
+    {
+        @if (!Model.ResetCodeSent)
+        {
+            <form method="post" asp-page-handler="RequestReset">
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">Enter Your Registered Email</label>
+                    <input name="ForgotEmail" type="email" class="form-control" placeholder="name@domain.com" required />
+                </div>
+                <button type="submit" class="btn btn-warning w-100 fw-semibold">Send Reset Code</button>
+            </form>
+        }
+        else
+        {
+            <form method="post" asp-page-handler="ResetPassword">
+                <input type="hidden" name="ResetEmail" value="@Model.ResetEmail" />
+                <div class="mb-2">
+                    <label class="form-label small fw-semibold">6-Digit Reset Code</label>
+                    <input name="EnteredCode" class="form-control" placeholder="Enter 6-digit code" required />
+                </div>
+                <div class="mb-3">
+                    <label class="form-label small fw-semibold">New Password</label>
+                    <input name="NewPassword" type="password" class="form-control" placeholder="Min. 6 characters" required />
+                </div>
+                <button type="submit" class="btn btn-warning w-100 fw-semibold">Set New Password</button>
+                <a href="/Portal/Login?tab=forgot" class="btn btn-link btn-sm w-100 mt-2">Use a different email</a>
+            </form>
+        }
+    }
 </div>

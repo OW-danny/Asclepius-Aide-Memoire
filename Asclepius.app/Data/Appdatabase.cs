@@ -43,6 +43,8 @@ public abstract class SyncEntity
         UpdatedAt = DateTime.UtcNow;
         IsDirty = true;
     }
+    // App-only column: isolates multiple accounts on the same device (never synced to server)
+    [Indexed] public Guid? OwnerUserId { get; set; }
 }
 
 public class Prescription : SyncEntity
