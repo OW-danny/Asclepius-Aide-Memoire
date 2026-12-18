@@ -266,14 +266,15 @@ public class DoseSchedulerService
             .ToList();
 
         var visibleLogs = todayDoses
-            .Concat(tomorrowFirst)
-            .Where(l =>
-                l.Status == DoseStatus.Taken ||
-                l.Status == DoseStatus.Skipped ||
-                (meds.ContainsKey(l.MedicineId) &&
-                 (!l.ReminderId.HasValue || activeReminderIds.Contains(l.ReminderId.Value))))
-            .OrderBy(d => d.ScheduledAt)
-            .ToList();
+         .Concat(tomorrowFirst)
+         .Where(l =>
+             (uid.HasValue && l.OwnerUserId == uid.Value) &&
+             (l.Status == DoseStatus.Taken ||
+              l.Status == DoseStatus.Skipped ||
+              (meds.ContainsKey(l.MedicineId) &&
+               (!l.ReminderId.HasValue || activeReminderIds.Contains(l.ReminderId.Value)))))
+         .OrderBy(d => d.ScheduledAt)
+         .ToList();
 
         return visibleLogs.Select(l => new DoseItemView
         {
@@ -290,7 +291,9 @@ public class DoseSchedulerService
         var meds = (await db.Table<Medicine>().Where(m => !m.IsDeleted).ToListAsync())
             .Where(m => uid.HasValue && m.OwnerUserId == uid.Value)
             .ToDictionary(m => m.Id);
-        var rules = await db.Table<Reminder>().Where(r => !r.IsDeleted).ToListAsync();
+        var rules = (await db.Table<Reminder>().Where(r => !r.IsDeleted).ToListAsync())
+            .Where(r => meds.ContainsKey(r.MedicineId))
+            .ToList();
 
         var todayStartUtc = DateTime.Today.ToUniversalTime();
         var tomorrowStartUtc = DateTime.Today.AddDays(1).ToUniversalTime();
@@ -543,7 +546,10 @@ public class DoseSchedulerService
             }
 
             med.StockQuantity = currentLeft;
-            med.PrescribedRemaining = Math.Max(0, med.PrescribedRemaining - med.DoseAmount);
+            if (!med.IsChronic)
+            {
+                med.PrescribedRemaining = Math.Max(0, med.PrescribedRemaining - med.DoseAmount);
+            }
             med.Touch();
             conn.Update(med);
 
@@ -621,7 +627,9 @@ public class DoseSchedulerService
     public async Task ClearCompletedDosesAsync()
     {
         var db = await _database.GetAsync();
-        var activeLogs = await db.Table<DoseLog>().Where(d => !d.IsDeleted).ToListAsync();
+        var uid = _auth.CurrentUserId;
+        var activeLogs = (await db.Table<DoseLog>().Where(d => !d.IsDeleted).ToListAsync())
+            .Where(d => uid.HasValue && d.OwnerUserId == uid.Value);
         var completed = activeLogs.Where(d => d.Status == DoseStatus.Taken || d.Status == DoseStatus.Skipped);
 
         foreach (var log in completed)

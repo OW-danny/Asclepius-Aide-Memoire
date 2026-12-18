@@ -1,14 +1,17 @@
 @page "/activity"
-@using MedReminder.Data
 @using System.Text.RegularExpressions
+@using MedReminder.Data
+@using Asclepius.App.Services
 @inject AppDatabase Database
+@inject IAuthService Auth
+@inject UserSettingsService Settings
 
-<div class="container py-3" style="max-width: 520px;">
+<div class="container-fluid px-2 py-3" style="max-width: 500px; overflow-x: hidden;">
 
     <!-- TITLE -->
     <div class="mb-3">
         <h3 class="fw-bold mb-0">🕑 Activity Log</h3>
-        <small class="text-muted">Everything that changed in your app</small>
+        <small class="text-muted">Your personal audit trail of actions & changes</small>
     </div>
 
     <!-- FILTERS -->
@@ -35,44 +38,49 @@
 
             <div class="d-flex justify-content-between align-items-center">
                 <small class="text-muted">@Filtered.Count entr@(Filtered.Count == 1 ? "y" : "ies")</small>
-                <button type="button" class="btn btn-outline-secondary btn-sm py-0" @onclick="ClearFilters">Clear filters</button>
+                @if (!string.IsNullOrEmpty(filterAction) || fromDate.HasValue || toDate.HasValue)
+                {
+                    <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" @onclick="ClearFilters">
+                        Clear filters
+                    </button>
+                }
             </div>
         </div>
     </div>
 
-    <!-- LIST (grouped by day) -->
+    <!-- LOG ENTRIES -->
     @if (Filtered.Count == 0)
     {
         <div class="card shadow-sm border-0">
-            <div class="card-body text-center text-muted small py-4">No activity found.</div>
+            <div class="card-body text-center text-muted small py-4">
+                No activity entries match your filters yet.
+            </div>
         </div>
     }
     else
     {
-        @foreach (var group in Filtered.Take(shown).GroupBy(l => l.CreatedAt.ToLocalTime().Date))
+        @foreach (var item in Filtered.Take(visibleCount))
         {
-            <h6 class="fw-bold text-uppercase text-muted small mt-3 mb-2">
-                @(group.Key == DateTime.Today ? "Today" : group.Key.ToString("dddd, dd MMMM"))
-            </h6>
-
-            @foreach (var log in group)
-            {
-                <div class="card shadow-sm border-0 mb-2">
-                    <div class="card-body py-2 px-3">
-                        <div class="d-flex justify-content-between align-items-center mb-1">
-                            <span class="badge @BadgeClass(log.Action)">@Pretty(log.Action)</span>
-                            <small class="text-muted">@log.CreatedAt.ToLocalTime().ToString("HH:mm")</small>
-                        </div>
-                        <div class="small">@log.Description</div>
+            var localDt = DateTime.SpecifyKind(item.CreatedAt, DateTimeKind.Utc).ToLocalTime();
+            <div class="card shadow-sm border-0 mb-2">
+                <div class="card-body py-2 px-3">
+                    <div class="d-flex justify-content-between align-items-center mb-1">
+                        <span class="badge @GetActionBadge(item.Action)">
+                            @GetActionIcon(item.Action) @Pretty(item.Action)
+                        </span>
+                        <small class="text-muted">
+                            @Settings.FormatDate(localDt) • @Settings.FormatTime(localDt)
+                        </small>
                     </div>
+                    <div class="small">@item.Description</div>
                 </div>
-            }
+            </div>
         }
 
-        @if (Filtered.Count > shown)
+        @if (Filtered.Count > visibleCount)
         {
-            <button type="button" class="btn btn-outline-primary btn-sm w-100 mt-2" @onclick="ShowMore">
-                Show more (@(Filtered.Count - shown) left)
+            <button type="button" class="btn btn-outline-primary btn-sm w-100 mt-2" @onclick="() => visibleCount += 20">
+                Show more (@(Filtered.Count - visibleCount) remaining)
             </button>
         }
     }
@@ -80,62 +88,72 @@
 
 @code {
     private List<ActivityLog> allLogs = new();
-
     private string filterAction = "";
     private DateTime? fromDate;
     private DateTime? toDate;
-    private int shown = 30;
+    private int visibleCount = 20;
+
+    private List<ActivityLog> Filtered => allLogs
+        .Where(l =>
+        {
+            if (int.TryParse(filterAction, out int actionInt) && (int)l.Action != actionInt)
+                return false;
+
+            var localDate = DateTime.SpecifyKind(l.CreatedAt, DateTimeKind.Utc).ToLocalTime().Date;
+            if (fromDate.HasValue && localDate < fromDate.Value.Date)
+                return false;
+            if (toDate.HasValue && localDate > toDate.Value.Date)
+                return false;
+
+            return true;
+        })
+        .ToList();
 
     protected override async Task OnInitializedAsync()
     {
+        if (Auth.IsLoggedIn)
+            await Settings.LoadAsync();
+
         var db = await Database.GetAsync();
-        allLogs = (await db.Table<ActivityLog>().Where(l => !l.IsDeleted).ToListAsync())
-            .OrderByDescending(l => l.CreatedAt).ToList();
+        var uid = Auth.CurrentUserId;
+
+        allLogs = (await db.Table<ActivityLog>().Where(a => !a.IsDeleted).ToListAsync())
+            .Where(a => uid.HasValue && a.OwnerUserId == uid.Value)
+            .OrderByDescending(a => a.CreatedAt)
+            .ToList();
     }
 
-    // Applies the action filter and the date range
-    private List<ActivityLog> Filtered
-    {
-        get
-        {
-            IEnumerable<ActivityLog> q = allLogs;
-
-            if (int.TryParse(filterAction, out var actionNumber))
-                q = q.Where(l => (int)l.Action == actionNumber);
-
-            if (fromDate.HasValue)
-                q = q.Where(l => l.CreatedAt.ToLocalTime().Date >= fromDate.Value.Date);
-
-            if (toDate.HasValue)
-                q = q.Where(l => l.CreatedAt.ToLocalTime().Date <= toDate.Value.Date);
-
-            return q.ToList();
-        }
-    }
-
-    private void ResetPaging() => shown = 30;
-
-    private void ShowMore() => shown += 30;
+    private void ResetPaging() => visibleCount = 20;
 
     private void ClearFilters()
     {
         filterAction = "";
         fromDate = null;
         toDate = null;
-        shown = 30;
+        visibleCount = 20;
     }
 
-    // "MedicineAdded" -> "Medicine Added"
-    private static string Pretty(ActivityAction a) =>
-        Regex.Replace(a.ToString(), "(?<=[a-z])(?=[A-Z])", " ");
+    private static string Pretty(ActivityAction action) =>
+        Regex.Replace(action.ToString(), "([a-z])([A-Z])", "$1 $2");
 
-    private static string BadgeClass(ActivityAction a)
+    private static string GetActionIcon(ActivityAction action) => action switch
     {
-        var name = a.ToString();
-        if (name.Contains("Added")) return "bg-success";
-        if (name.Contains("Deleted")) return "bg-danger";
-        if (name.Contains("Archived")) return "bg-secondary";
-        if (name.Contains("Edited") || name.Contains("Changed")) return "bg-primary";
-        return "bg-info text-dark";
-    }
+        ActivityAction.Login => "🔓",
+        ActivityAction.Logout => "🚪",
+        ActivityAction.PasswordChanged => "🔑",
+        ActivityAction.MedicineAdded or ActivityAction.ReminderAdded or ActivityAction.PrescriptionAdded => "➕",
+        ActivityAction.MedicineDeleted or ActivityAction.ReminderDeleted or ActivityAction.PrescriptionDeleted => "🗑️",
+        ActivityAction.PrescriptionArchived => "📥",
+        _ => "✏️"
+    };
+
+    private static string GetActionBadge(ActivityAction action) => action switch
+    {
+        ActivityAction.Login or ActivityAction.Logout => "bg-primary",
+        ActivityAction.PasswordChanged => "bg-dark",
+        ActivityAction.MedicineAdded or ActivityAction.ReminderAdded or ActivityAction.PrescriptionAdded => "bg-success",
+        ActivityAction.MedicineDeleted or ActivityAction.ReminderDeleted or ActivityAction.PrescriptionDeleted => "bg-danger",
+        ActivityAction.PrescriptionArchived => "bg-secondary",
+        _ => "bg-warning text-dark"
+    };
 }

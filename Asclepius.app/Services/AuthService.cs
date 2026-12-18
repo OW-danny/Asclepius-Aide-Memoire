@@ -104,6 +104,7 @@ public class LocalAuthService : IAuthService
             CurrentUserId = userId;
             CurrentUsername = savedName;
             CurrentUserEmail = savedEmail;
+            ActivityLogger.ActiveUserId = userId;
             OnAuthStateChanged?.Invoke();
         }
     }
@@ -227,6 +228,7 @@ public class LocalAuthService : IAuthService
         CurrentUserId = account.Id;
         CurrentUsername = account.Username;
         CurrentUserEmail = account.Email;
+        ActivityLogger.ActiveUserId = account.Id;
 
         await ActivityLogger.LogAsync(db, ActivityAction.Login, "LocalAccount", account.Id, $"User '{account.Username}' logged in.");
         OnAuthStateChanged?.Invoke();
@@ -288,6 +290,7 @@ public class LocalAuthService : IAuthService
         account.ResetCodeExpiresAt = null;
         await db.UpdateAsync(account);
 
+        ActivityLogger.ActiveUserId = account.Id;
         await ActivityLogger.LogAsync(db, ActivityAction.PasswordChanged, "LocalAccount", account.Id, "Password was updated.");
 
         return new AuthResponseDto { IsSuccess = true, Message = "Password reset successfully! You can now log in." };
@@ -309,6 +312,7 @@ public class LocalAuthService : IAuthService
         account.Salt = newSalt;
         await db.UpdateAsync(account);
 
+        ActivityLogger.ActiveUserId = account.Id;
         await ActivityLogger.LogAsync(db, ActivityAction.PasswordChanged, "LocalAccount", account.Id, "Password was updated.");
 
         return new AuthResponseDto { IsSuccess = true, Message = "Password updated!" };
@@ -317,8 +321,14 @@ public class LocalAuthService : IAuthService
     public async Task<bool> HasUnsyncedChangesAsync()
     {
         var db = await GetDbAsync();
-        var dirtyMeds = await db.Table<Medicine>().Where(m => m.IsDirty).CountAsync();
-        var dirtyLogs = await db.Table<DoseLog>().Where(l => l.IsDirty).CountAsync();
+        var uid = CurrentUserId;
+        if (!uid.HasValue) return false;
+
+        var dirtyMeds = (await db.Table<Medicine>().Where(m => m.IsDirty).ToListAsync())
+            .Count(m => m.OwnerUserId == uid.Value);
+        var dirtyLogs = (await db.Table<DoseLog>().Where(l => l.IsDirty).ToListAsync())
+            .Count(l => l.OwnerUserId == uid.Value);
+
         return (dirtyMeds + dirtyLogs) > 0;
     }
 
@@ -327,8 +337,11 @@ public class LocalAuthService : IAuthService
         if (CurrentUserId.HasValue)
         {
             var db = await GetDbAsync();
+            ActivityLogger.ActiveUserId = CurrentUserId;
             await ActivityLogger.LogAsync(db, ActivityAction.Logout, "LocalAccount", CurrentUserId, $"User '{CurrentUsername}' logged out.");
         }
+
+        ActivityLogger.ActiveUserId = null;
 
         SecureStorage.Default.Remove(UserIdKey);
         SecureStorage.Default.Remove(UsernameKey);

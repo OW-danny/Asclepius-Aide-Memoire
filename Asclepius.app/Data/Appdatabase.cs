@@ -1,7 +1,6 @@
 ﻿// =====================================================================
-// Asclepius Aide-Mémoire: Updated Data Layer for .NET MAUI (Offline-First)
+// Asclepius Aide-Mémoire: Complete Data Layer for .NET MAUI (Offline-First)
 // NuGet: sqlite-net-pcl, SQLitePCLRaw.bundle_green
-// Aligned with teammate's PostgreSQL schema + Stock, Snooze, Auth & Settings.
 // =====================================================================
 
 using System.Globalization;
@@ -38,21 +37,22 @@ public abstract class SyncEntity
     // true = changed on the phone, not yet pushed.
     [Indexed] public bool IsDirty { get; set; } = true;
 
+    // App-only column: isolates multiple accounts on the same device (never synced to server)
+    [Indexed] public Guid? OwnerUserId { get; set; }
+
     public void Touch()
     {
         UpdatedAt = DateTime.UtcNow;
         IsDirty = true;
     }
-    // App-only column: isolates multiple accounts on the same device (never synced to server)
-    [Indexed] public Guid? OwnerUserId { get; set; }
 }
 
 public class Prescription : SyncEntity
 {
     [NotNull, MaxLength(Limits.DoctorName)] public string DoctorName { get; set; } = "";
-    public DateTime IssueDate { get; set; } = DateTime.Today; // only the date part is synced
+    public DateTime IssueDate { get; set; } = DateTime.Today;
     public string? Notes { get; set; }
-    public string? AttachmentPath { get; set; }               // optional local path for future attachments
+    public string? AttachmentPath { get; set; }
     public bool IsArchived { get; set; }
 }
 
@@ -61,7 +61,6 @@ public enum MedicineCategory { Pill = 0, Syrup = 1, Cream = 2 }
 // Base Superclass Table: MEDICINE_TYPE (mId, medicineName, expireDate)
 public class MedicineType : SyncEntity
 {
-    // Alias so code can use MId matching the EER diagram while keeping SyncEntity.Id!
     [Ignore]
     public Guid MId
     {
@@ -73,11 +72,8 @@ public class MedicineType : SyncEntity
     public string MedicineName { get; set; } = "";
 
     public DateTime ExpireDate { get; set; } = DateTime.Today.AddYears(1);
-
-    // Disjoint & Total discriminator: every MedicineType is strictly Pill, Syrup, or Cream
     public MedicineCategory Category { get; set; }
 
-    // Polymorphic helpers overridden by subclasses
     public virtual string UnitName => "doses";
     public virtual string FormatStock(decimal fallbackStock) => $"{fallbackStock:0.##} {UnitName}";
 }
@@ -109,17 +105,7 @@ public class Cream : MedicineType
     public override string UnitName => "applications";
 }
 
-// Local Outbox / Web Upload Record (holds ONLY: medicine, start date, finish date, note)
-public class WebArchiveOutbox
-{
-    [PrimaryKey] public Guid Id { get; set; } = Guid.NewGuid();
-    public string MedicineName { get; set; } = "";
-    public DateTime DateOfUse { get; set; }
-    public DateTime DateFinished { get; set; }
-    public string Note { get; set; } = "";
-    public bool IsUploadedToServer { get; set; }
-    public string ClientEmail { get; set; } = "";
-}
+// Chronic Diseases Table (linked medicines have ∞ Infinite duration)
 public class ChronicCondition : SyncEntity
 {
     [NotNull, MaxLength(150)] public string ConditionName { get; set; } = "";
@@ -129,37 +115,37 @@ public class ChronicCondition : SyncEntity
 
 public class Medicine : SyncEntity
 {
-    [Indexed] public Guid MedicineTypeId { get; set; }                   // FK -> MedicineType (mId)
-    [Indexed] public Guid? PrescriptionId { get; set; }                  // FK -> Prescription
-    [Indexed] public Guid? ChronicConditionId { get; set; }  // FK -> ChronicCondition
-    public bool IsChronic { get; set; } = false;             // true = ∞ Infinite Duration!
+    [Indexed] public Guid MedicineTypeId { get; set; }      // FK -> MedicineType (mId)
+    [Indexed] public Guid? PrescriptionId { get; set; }     // FK -> Prescription
+    [Indexed] public Guid? ChronicConditionId { get; set; } // FK -> ChronicCondition
+    public bool IsChronic { get; set; } = false;            // true = ∞ Infinite Duration!
 
     [NotNull, MaxLength(Limits.MedicineName)] public string Name { get; set; } = "";
-    [MaxLength(Limits.Form)] public string? Form { get; set; }           // "Pill", "Syrup", "Cream"
-    [MaxLength(Limits.Dosage)] public string? Dosage { get; set; }       // e.g. "500mg" or "5cc"
+    [MaxLength(Limits.Form)] public string? Form { get; set; }
+    [MaxLength(Limits.Dosage)] public string? Dosage { get; set; }
     public string? Instructions { get; set; }
     public string? Notes { get; set; }
     public DateTime StartDate { get; set; } = DateTime.Today;
     public DateTime? EndDate { get; set; }
     public bool IsActive { get; set; } = true;
 
-    // Stock, Dose & Prescription Tracking
-    public decimal StockQuantity { get; set; } = 0;                      // Fallback / Cream applications left
-    public decimal LowStockThreshold { get; set; } = 5;                  // Triggers low-supply alert
+    // Stock, Dose, Daily Reset, & Snooze Tracking
+    public decimal StockQuantity { get; set; } = 0;
+    public decimal LowStockThreshold { get; set; } = 5;
     public decimal DoseAmount { get; set; } = 1;
     public int IntakesPerDay { get; set; } = 1;
-    public int DurationDays { get; set; } = 7;// e.g. 1 pill or 5.0 cc per intake
+    public int DurationDays { get; set; } = 7;
+    public decimal PrescribedTotal { get; set; } = 0;
+    public decimal PrescribedRemaining { get; set; } = 0;
     public DateTime? LastResetAt { get; set; }
     public int SnoozeMinutes { get; set; } = 15;
-    public decimal PrescribedTotal { get; set; } = 0;                    // Total prescribed by doctor
-    public decimal PrescribedRemaining { get; set; } = 0;                // Goes down on each intake!
 }
 
 public class Reminder : SyncEntity
 {
     [Indexed] public Guid MedicineId { get; set; }
-    public TimeSpan TimeOfDay { get; set; }                              // e.g. 08:00:00
-    public int DaysOfWeek { get; set; } = 127;                           // bitmask 1..127: Mon=1..Sun=64
+    public TimeSpan TimeOfDay { get; set; }
+    public int DaysOfWeek { get; set; } = 127; // bitmask 1..127: Mon=1..Sun=64
     public bool IsEnabled { get; set; } = true;
 }
 
@@ -170,13 +156,12 @@ public class DoseLog : SyncEntity
     [Indexed] public Guid MedicineId { get; set; }
     public Guid? ReminderId { get; set; }
 
-    // Snapshot of the medicine at scheduling time
     [NotNull, MaxLength(Limits.MedicineName)] public string MedicineName { get; set; } = "";
     [MaxLength(Limits.Dosage)] public string? Dosage { get; set; }
 
-    [Indexed] public DateTime ScheduledAt { get; set; }                  // UTC
-    public DateTime? TakenAt { get; set; }                               // UTC, null until taken
-    public DateTime? SnoozedUntil { get; set; }                          // UTC, used when Status == Snoozed
+    [Indexed] public DateTime ScheduledAt { get; set; }
+    public DateTime? TakenAt { get; set; }
+    public DateTime? SnoozedUntil { get; set; }
     public DoseStatus Status { get; set; } = DoseStatus.Pending;
 }
 
@@ -201,9 +186,9 @@ public class ActivityLog : SyncEntity
 {
     public ActivityAction Action { get; set; }
     [NotNull, MaxLength(Limits.EntityType)] public string EntityType { get; set; } = "";
-    public Guid? EntityId { get; set; }                                  // No foreign key constraint
+    public Guid? EntityId { get; set; }
     [NotNull, MaxLength(Limits.ActivityDescription)] public string Description { get; set; } = "";
-    [Indexed] public DateTime CreatedAt { get; set; } = DateTime.UtcNow; // UTC
+    [Indexed] public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
 // ---------- App-Only Tables (Never Synced to Server) ----------
@@ -221,7 +206,7 @@ public class LocalAccount
     [Unique, NotNull] public string Email { get; set; } = "";
     [NotNull] public string PasswordHash { get; set; } = "";
     [NotNull] public string Salt { get; set; } = "";
-    public string Role { get; set; } = "user";                           // Always "user" on mobile signup
+    public string Role { get; set; } = "user";
     public string DisplayName { get; set; } = "";
     public string? ResetCode { get; set; }
     public DateTime? ResetCodeExpiresAt { get; set; }
@@ -235,6 +220,17 @@ public class UserSettings
     public string ReminderSound { get; set; } = "Default";
     public bool Use24HourFormat { get; set; } = true;
     public string DateFormat { get; set; } = "dd/MM/yyyy";
+}
+
+public class WebArchiveOutbox
+{
+    [PrimaryKey] public Guid Id { get; set; } = Guid.NewGuid();
+    public string ClientEmail { get; set; } = "";
+    public string MedicineName { get; set; } = "";
+    public DateTime DateOfUse { get; set; }
+    public DateTime DateFinished { get; set; }
+    public string Note { get; set; } = "";
+    public bool IsUploadedToServer { get; set; }
 }
 
 // =====================================================================
@@ -255,25 +251,28 @@ public class PrescriptionDto
 public class MedicineDto
 {
     [JsonPropertyName("id")] public Guid Id { get; set; }
+    [JsonPropertyName("medicine_type_id")] public Guid MedicineTypeId { get; set; }
     [JsonPropertyName("prescription_id")] public Guid? PrescriptionId { get; set; }
     [JsonPropertyName("chronic_condition_id")] public Guid? ChronicConditionId { get; set; }
     [JsonPropertyName("is_chronic")] public bool IsChronic { get; set; }
     [JsonPropertyName("name")] public string Name { get; set; } = "";
     [JsonPropertyName("form")] public string? Form { get; set; }
     [JsonPropertyName("dosage")] public string? Dosage { get; set; }
-    [JsonPropertyName("intakes_per_day")] public int IntakesPerDay { get; set; } = 1;
-    [JsonPropertyName("duration_days")] public int DurationDays { get; set; } = 7;
     [JsonPropertyName("instructions")] public string? Instructions { get; set; }
     [JsonPropertyName("notes")] public string? Notes { get; set; }
     [JsonPropertyName("start_date")] public string StartDate { get; set; } = "";
     [JsonPropertyName("end_date")] public string? EndDate { get; set; }
     [JsonPropertyName("is_active")] public bool IsActive { get; set; }
-    [JsonPropertyName("stock_quantity")] public int StockQuantity { get; set; }
-    [JsonPropertyName("low_stock_threshold")] public int LowStockThreshold { get; set; }
-    [JsonPropertyName("dose_quantity")] public int DoseQuantity { get; set; }
+    [JsonPropertyName("stock_quantity")] public decimal StockQuantity { get; set; }
+    [JsonPropertyName("low_stock_threshold")] public decimal LowStockThreshold { get; set; }
+    [JsonPropertyName("dose_amount")] public decimal DoseAmount { get; set; }
+    [JsonPropertyName("intakes_per_day")] public int IntakesPerDay { get; set; } = 1;
+    [JsonPropertyName("duration_days")] public int DurationDays { get; set; } = 7;
+    [JsonPropertyName("prescribed_total")] public decimal PrescribedTotal { get; set; }
+    [JsonPropertyName("prescribed_remaining")] public decimal PrescribedRemaining { get; set; }
+    [JsonPropertyName("snooze_minutes")] public int SnoozeMinutes { get; set; } = 15;
     [JsonPropertyName("is_deleted")] public bool IsDeleted { get; set; }
     [JsonPropertyName("updated_at")] public DateTime UpdatedAt { get; set; }
-    [JsonPropertyName("snooze_minutes")] public int SnoozeMinutes { get; set; } = 15;
 }
 
 public class ReminderDto
@@ -314,7 +313,6 @@ public class ActivityLogDto
     [JsonPropertyName("updated_at")] public DateTime UpdatedAt { get; set; }
 }
 
-// Always push in this exact order: prescriptions, medicines, reminders, dose_logs, activity_logs.
 public class SyncPayload
 {
     [JsonPropertyName("prescriptions")] public List<PrescriptionDto> Prescriptions { get; set; } = new();
@@ -372,33 +370,40 @@ public static class SyncMapper
     public static MedicineDto ToDto(this Medicine m) => new()
     {
         Id = m.Id,
+        MedicineTypeId = m.MedicineTypeId,
         PrescriptionId = m.PrescriptionId,
+        ChronicConditionId = m.ChronicConditionId,
+        IsChronic = m.IsChronic,
         Name = m.Name,
         Form = m.Form,
         Dosage = m.Dosage,
-        IntakesPerDay = m.IntakesPerDay,
-        DurationDays = m.DurationDays,  
         Instructions = m.Instructions,
         Notes = m.Notes,
         StartDate = FormatDate(m.StartDate),
         EndDate = m.EndDate.HasValue ? FormatDate(m.EndDate.Value) : null,
         IsActive = m.IsActive,
+        StockQuantity = m.StockQuantity,
+        LowStockThreshold = m.LowStockThreshold,
+        DoseAmount = m.DoseAmount,
+        IntakesPerDay = m.IntakesPerDay > 0 ? m.IntakesPerDay : 1,
+        DurationDays = m.DurationDays,
+        PrescribedTotal = m.PrescribedTotal,
+        PrescribedRemaining = m.PrescribedRemaining,
         SnoozeMinutes = m.SnoozeMinutes > 0 ? m.SnoozeMinutes : 15,
-
         IsDeleted = m.IsDeleted,
         UpdatedAt = ToUtc(m.UpdatedAt)
-
     };
 
     public static Medicine ToEntity(this MedicineDto d) => new()
     {
         Id = d.Id,
+        MedicineTypeId = d.MedicineTypeId,
         PrescriptionId = d.PrescriptionId,
+        ChronicConditionId = d.ChronicConditionId,
+        IsChronic = d.IsChronic,
         Name = d.Name,
         Form = d.Form,
         Dosage = d.Dosage,
-        IntakesPerDay = d.IntakesPerDay,
-        DurationDays = d.DurationDays,
         Instructions = d.Instructions,
         Notes = d.Notes,
         StartDate = ParseDate(d.StartDate),
@@ -406,9 +411,12 @@ public static class SyncMapper
         IsActive = d.IsActive,
         StockQuantity = d.StockQuantity,
         LowStockThreshold = d.LowStockThreshold,
-        SnoozeMinutes = d.SnoozeMinutes > 0 ? d.SnoozeMinutes : 15 ,
-
-
+        DoseAmount = d.DoseAmount,
+        IntakesPerDay = d.IntakesPerDay > 0 ? d.IntakesPerDay : 1,
+        DurationDays = d.DurationDays,
+        PrescribedTotal = d.PrescribedTotal,
+        PrescribedRemaining = d.PrescribedRemaining,
+        SnoozeMinutes = d.SnoozeMinutes > 0 ? d.SnoozeMinutes : 15,
         IsDeleted = d.IsDeleted,
         UpdatedAt = ToUtc(d.UpdatedAt),
         IsDirty = false
@@ -495,11 +503,13 @@ public static class SyncMapper
 }
 
 // =====================================================================
-// 4. Activity Logger Helper (Never pass passwords or secrets here!)
+// 4. Activity Logger Helper (Automatically tags logged-in user!)
 // =====================================================================
 
 public static class ActivityLogger
 {
+    public static Guid? ActiveUserId { get; set; }
+
     public static async Task LogAsync(
         SQLiteAsyncConnection db,
         ActivityAction action,
@@ -517,6 +527,7 @@ public static class ActivityLogger
 
         var log = new ActivityLog
         {
+            OwnerUserId = ActiveUserId,
             Action = action,
             EntityType = safeType,
             EntityId = entityId,
@@ -553,6 +564,11 @@ public class AppDatabase
             var db = new SQLiteAsyncConnection(path, Flags);
 
             await db.CreateTableAsync<Prescription>();
+            await db.CreateTableAsync<ChronicCondition>();
+            await db.CreateTableAsync<MedicineType>();
+            await db.CreateTableAsync<Pill>();
+            await db.CreateTableAsync<Syrup>();
+            await db.CreateTableAsync<Cream>();
             await db.CreateTableAsync<Medicine>();
             await db.CreateTableAsync<Reminder>();
             await db.CreateTableAsync<DoseLog>();
@@ -560,13 +576,7 @@ public class AppDatabase
             await db.CreateTableAsync<SyncState>();
             await db.CreateTableAsync<LocalAccount>();
             await db.CreateTableAsync<UserSettings>();
-            await db.CreateTableAsync<MedicineType>();
-            await db.CreateTableAsync<Pill>();
-            await db.CreateTableAsync<Syrup>();
-            await db.CreateTableAsync<Cream>();
             await db.CreateTableAsync<WebArchiveOutbox>();
-            await db.CreateTableAsync<ChronicCondition>();
-
 
             await db.InsertOrReplaceAsync(
                 (await db.FindAsync<SyncState>(1)) ?? new SyncState { Id = 1 });
@@ -579,7 +589,6 @@ public class AppDatabase
         finally { _lock.Release(); }
     }
 
-    // Call on logout when synced with a server. Keep localAccounts in offline demo mode!
     public async Task ClearAllAsync(bool clearLocalAccounts = false)
     {
         var db = await GetAsync();
@@ -587,8 +596,12 @@ public class AppDatabase
         await db.DeleteAllAsync<DoseLog>();
         await db.DeleteAllAsync<Reminder>();
         await db.DeleteAllAsync<Medicine>();
-        await db.DeleteAllAsync<Prescription>();
+        await db.DeleteAllAsync<Pill>();
+        await db.DeleteAllAsync<Syrup>();
+        await db.DeleteAllAsync<Cream>();
+        await db.DeleteAllAsync<MedicineType>();
         await db.DeleteAllAsync<ChronicCondition>();
+        await db.DeleteAllAsync<Prescription>();
         if (clearLocalAccounts)
             await db.DeleteAllAsync<LocalAccount>();
 

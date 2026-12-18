@@ -14,18 +14,14 @@ public class DoseService
         _notifications = notifications;
     }
 
-    // ---- The four public actions (each one is a single database transaction) ----
-
     public Task MarkDoseTakenAsync(Guid doseLogId) => SetStatusAsync(doseLogId, DoseStatus.Taken);
 
     public Task SkipDoseAsync(Guid doseLogId) => SetStatusAsync(doseLogId, DoseStatus.Skipped);
 
-    public Task SnoozeDoseAsync(Guid doseLogId, int minutes) =>
-        SetStatusAsync(doseLogId, DoseStatus.Snoozed, Math.Max(1, minutes));
+    public Task SnoozeDoseAsync(Guid doseLogId, int minutes = 0) =>
+        SetStatusAsync(doseLogId, DoseStatus.Snoozed, minutes);
 
     public Task UndoDoseAsync(Guid doseLogId) => SetStatusAsync(doseLogId, DoseStatus.Pending);
-
-    // ---- One method does the real work, so the rules live in ONE place ----
 
     private async Task SetStatusAsync(Guid doseLogId, DoseStatus newStatus, int snoozeMinutes = 0)
     {
@@ -37,13 +33,11 @@ public class DoseService
         DoseLog? snoozedLog = null;
         DateTime snoozeUntilUtc = DateTime.UtcNow;
 
-
         await db.RunInTransactionAsync(conn =>
         {
             var dose = conn.Find<DoseLog>(doseLogId);
             if (dose == null) return;
 
-            // Tapping "Taken" twice must not deduct twice.
             if (dose.Status == newStatus && newStatus != DoseStatus.Snoozed) return;
 
             bool wasTaken = dose.Status == DoseStatus.Taken;
@@ -54,7 +48,6 @@ public class DoseService
             {
                 if (!wasTaken && willBeTaken)
                 {
-                    // Pending/Skipped/Snoozed/Missed -> Taken : DEDUCT
                     (decimal left, string text) = ChangeStock(conn, med, deduct: true);
                     medName = med.Name;
                     remainingText = text;
@@ -62,39 +55,49 @@ public class DoseService
                 }
                 else if (wasTaken && !willBeTaken)
                 {
-                    // Taken -> anything else : RESTORE
                     ChangeStock(conn, med, deduct: false);
                 }
             }
 
             dose.Status = newStatus;
             dose.TakenAt = willBeTaken ? DateTime.UtcNow : null;
-            dose.SnoozedUntil = newStatus == DoseStatus.Snoozed
-                ? DateTime.UtcNow.AddMinutes(snoozeMinutes)
-                : null;
-            dose.Touch();
-            conn.Update(dose);
 
             if (newStatus == DoseStatus.Snoozed)
             {
+                int mins = snoozeMinutes > 0
+                    ? snoozeMinutes
+                    : ((med != null && med.SnoozeMinutes > 0) ? med.SnoozeMinutes : 15);
+
+                var baseUtc = dose.SnoozedUntil.HasValue
+                    ? DateTime.SpecifyKind(dose.SnoozedUntil.Value, DateTimeKind.Utc)
+                    : DateTime.SpecifyKind(dose.ScheduledAt, DateTimeKind.Utc);
+
+                var targetUtc = baseUtc.AddMinutes(mins);
+                if (targetUtc <= DateTime.UtcNow)
+                    targetUtc = DateTime.UtcNow.AddMinutes(mins);
+
+                dose.SnoozedUntil = targetUtc;
                 snoozedLog = dose;
-                snoozeUntilUtc = dose.SnoozedUntil!.Value;
+                snoozeUntilUtc = targetUtc;
+            }
+            else
+            {
+                dose.SnoozedUntil = null;
             }
 
+            dose.Touch();
+            conn.Update(dose);
         });
 
-        // Notifications are not database work, so they happen AFTER the transaction.
         await _notifications.RefreshUpcomingAlarmsAsync();
 
-            if (snoozedLog != null)
+        if (snoozedLog != null)
             await _notifications.ScheduleSnoozeAlarmAsync(snoozedLog, snoozeUntilUtc);
-        
 
         if (isLow && !string.IsNullOrEmpty(medName))
             await _notifications.SendLowStockAlertAsync(medName, remainingText);
     }
 
-    // Changes stock AND PrescribedRemaining together. Returns the stock left + display text.
     private static (decimal Left, string Text) ChangeStock(SQLiteConnection conn, Medicine med, bool deduct)
     {
         int sign = deduct ? -1 : 1;
@@ -113,6 +116,11 @@ public class DoseService
                 left = pill.NumberOfIntakes;
                 text = pill.FormatStock(left);
             }
+            else
+            {
+                left = Math.Max(0, med.StockQuantity + sign * (int)Math.Ceiling(med.DoseAmount));
+                text = $"{(int)left} pills";
+            }
         }
         else if (baseType?.Category == MedicineCategory.Syrup || med.Form == "Syrup")
         {
@@ -125,18 +133,25 @@ public class DoseService
                 left = syrup.Cc;
                 text = syrup.FormatStock(left);
             }
+            else
+            {
+                left = Math.Max(0, med.StockQuantity + sign * med.DoseAmount);
+                text = $"{left:0.#} cc";
+            }
         }
         else
         {
-            // Cream: stock lives on the Medicine row itself
             left = Math.Max(0, med.StockQuantity + sign * med.DoseAmount);
             text = $"{left:0.##} applications";
         }
 
         med.StockQuantity = left;
-        med.PrescribedRemaining = deduct
-            ? Math.Max(0, med.PrescribedRemaining - med.DoseAmount)
-            : Math.Min(med.PrescribedTotal, med.PrescribedRemaining + med.DoseAmount);
+        if (!med.IsChronic)
+        {
+            med.PrescribedRemaining = deduct
+                ? Math.Max(0, med.PrescribedRemaining - med.DoseAmount)
+                : Math.Min(med.PrescribedTotal, med.PrescribedRemaining + med.DoseAmount);
+        }
         med.Touch();
         conn.Update(med);
 
