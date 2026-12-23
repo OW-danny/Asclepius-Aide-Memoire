@@ -8,14 +8,17 @@
 <GlobalFeedback />
 
 <div class="page">
-    <div class="sidebar">
-        <NavMenu />
-    </div>
+    @if (AuthService.IsLoggedIn)
+    {
+        <div class="sidebar">
+            <NavMenu />
+        </div>
+    }
 
     <main>
-        <div class="top-row px-4">
-            @if (AuthService.IsLoggedIn)
-            {
+        @if (AuthService.IsLoggedIn)
+        {
+            <div class="top-row px-4">
                 <button type="button"
                         class="btn btn-light btn-sm border d-flex align-items-center gap-2 rounded-pill px-3 py-1 shadow-sm"
                         title="Open Profile & Settings"
@@ -24,16 +27,8 @@
                     <span class="fw-semibold text-dark">@GetDisplayLabel()</span>
                     <span class="text-muted" style="font-size: 11px;">⚙️</span>
                 </button>
-            }
-            else
-            {
-                <button type="button"
-                        class="btn btn-outline-primary btn-sm rounded-pill px-3 py-1"
-                        @onclick='() => NavManager.NavigateTo("/")'>
-                    Sign In
-                </button>
-            }
-        </div>
+            </div>
+        }
 
         <article class="content px-4">
             @Body
@@ -48,11 +43,12 @@
         SettingsService.OnSettingsChanged += HandleRefresh;
 
         await AuthService.InitializeAsync();
+
         if (AuthService.IsLoggedIn)
         {
             await SettingsService.LoadAsync();
         }
-        if (!AuthService.IsLoggedIn && !NavManager.Uri.TrimEnd('/').EndsWith("localhost", StringComparison.OrdinalIgnoreCase))
+        else
         {
             var relative = NavManager.ToBaseRelativePath(NavManager.Uri);
             if (!string.IsNullOrEmpty(relative))

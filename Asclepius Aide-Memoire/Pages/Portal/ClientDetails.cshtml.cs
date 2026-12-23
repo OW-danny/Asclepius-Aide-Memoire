@@ -27,8 +27,12 @@ namespace Asclepius_Aide_Memoire.Pages.Portal
 
         public async Task<IActionResult> OnGetAsync(string clientId)
         {
+            if (TempData["PushMessage"] is string msg)
+                Message = msg;
+
             if (!await LoadClientAsync(clientId))
                 return RedirectToPage("/Portal/Index");
+
             return Page();
         }
 
@@ -45,7 +49,7 @@ namespace Asclepius_Aide_Memoire.Pages.Portal
             bool IsChronic)
         {
             if (!User.IsInRole("caretaker"))
-                return Forbid(); // Strictly blocks Doctors from pushing medicines!
+                return Forbid();
 
             var me = await _userManager.GetUserAsync(User);
             if (me == null || !await LoadClientAsync(ClientId))
@@ -70,9 +74,26 @@ namespace Asclepius_Aide_Memoire.Pages.Portal
             _db.PushedMedicines.Add(pushed);
             await _db.SaveChangesAsync();
 
-            Message = $"Pushed '{pushed.MedicineName}'! Tell your client to tap '📩 Sync Caretaker' in their mobile app.";
-            await LoadClientAsync(ClientId);
-            return Page();
+            TempData["PushMessage"] = $"Pushed '{pushed.MedicineName}'! Tell your client to tap '📩 Sync Caretaker' on their phone.";
+
+            // Post-Redirect-Get: prevents duplicate pushes when refreshing the browser!
+            return RedirectToPage("/Portal/ClientDetails", new { clientId = ClientId });
+        }
+
+        public async Task<IActionResult> OnPostDeletePushedAsync(Guid pushedId, string clientId)
+        {
+            if (!User.IsInRole("caretaker"))
+                return Forbid();
+
+            var item = await _db.PushedMedicines.FindAsync(pushedId);
+            if (item != null)
+            {
+                _db.PushedMedicines.Remove(item);
+                await _db.SaveChangesAsync();
+                TempData["PushMessage"] = $"Removed '{item.MedicineName}' from pushed list.";
+            }
+
+            return RedirectToPage("/Portal/ClientDetails", new { clientId });
         }
 
         private async Task<bool> LoadClientAsync(string clientId)

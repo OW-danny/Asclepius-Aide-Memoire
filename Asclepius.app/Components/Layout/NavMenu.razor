@@ -1,9 +1,6 @@
-﻿@using Asclepius.App.Services
-@inject IAuthService AuthService
-
-<div class="top-row ps-3 navbar navbar-dark">
+﻿<div class="top-row ps-3 navbar navbar-dark">
     <div class="container-fluid d-flex align-items-center gap-2 flex-nowrap">
-        <a class="navbar-brand d-flex align-items-center gap-2 m-0" href="">
+        <a class="navbar-brand d-flex align-items-center gap-2 m-0" href="home">
             <span style="font-size: 1.3rem; flex-shrink: 0;">⚕️</span>
             <span class="brand-text fw-bold">Asclepius</span>
         </a>
@@ -13,104 +10,88 @@
 <input type="checkbox" title="Navigation menu" class="navbar-toggler" />
 
 <div class="nav-scrollable" onclick="const t = document.querySelector('.navbar-toggler'); if (t instanceof HTMLElement) t.click();">
+    <nav class="flex-column">
 
-    @if (AuthService.IsLoggedIn)
-    {
-        <nav class="flex-column">
+        <!-- 1. Home / Dashboard -->
+        <div class="nav-item px-3">
+            <NavLink class="nav-link d-flex align-items-center gap-3" href="home">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" style="flex-shrink:0;" viewBox="0 0 16 16">
+                    <path d="M6.5 14.5v-3.505c0-.245.25-.495.5-.495h2c.25 0 .5.25.5.5v3.5a.5.5 0 0 0 .5.5h4a.5.5 0 0 0 .5-.5v-7a.5.5 0 0 0-.146-.354L13 5.793V2.5a.5.5 0 0 0-.5-.5h-1a.5.5 0 0 0-.5.5v1.293L8.354 1.146a.5.5 0 0 0-.708 0l-6 6A.5.5 0 0 0 1.5 7.5v7a.5.5 0 0 0 .5.5h4a.5.5 0 0 0 .5-.5" />
+                </svg>
+                <span class="nav-label">Home</span>
+            </NavLink>
+        </div>
 
-            <!-- Home / Auth -->
-            <div class="nav-item px-3">
-                <NavLink class="nav-link d-flex align-items-center gap-3" href="" Match="NavLinkMatch.All">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" style="flex-shrink:0;" viewBox="0 0 16 16">
-                        <path d="M6.5 14.5v-3.505c0-.245.25-.495.5-.495h2c.25 0 .5.25.5.5v3.5a.5.5 0 0 0 .5.5h4a.5.5 0 0 0 .5-.5v-7a.5.5 0 0 0-.146-.354L13 5.793V2.5a.5.5 0 0 0-.5-.5h-1a.5.5 0 0 0-.5.5v1.293L8.354 1.146a.5.5 0 0 0-.708 0l-6 6A.5.5 0 0 0 1.5 7.5v7a.5.5 0 0 0 .5.5h4a.5.5 0 0 0 .5-.5" />
-                    </svg>
-                    <span class="nav-label">Home</span>
-                </NavLink>
-            </div>
+        <!-- 2. Reminders & Alarms -->
+        <div class="nav-item px-3">
+            <NavLink class="nav-link d-flex align-items-center gap-3" href="reminders">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" style="flex-shrink:0;" viewBox="0 0 16 16">
+                    <path d="M8 16a2 2 0 0 0 2-2H6a2 2 0 0 0 2 2m.995-14.901a1 1 0 1 0-1.99 0A5 5 0 0 0 3 6c0 1.098-.5 6-2 7h14c-1.5-1-2-5.902-2-7 0-2.42-1.72-4.44-4.005-4.901" />
+                </svg>
+                <span class="nav-label">Reminders</span>
+            </NavLink>
+        </div>
 
-            <!-- Reminders (Bell Icon) -->
-            <div class="nav-item px-3">
-                <NavLink class="nav-link d-flex align-items-center gap-3" href="reminders">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" style="flex-shrink:0;" viewBox="0 0 16 16">
-                        <path d="M8 16a2 2 0 0 0 2-2H6a2 2 0 0 0 2 2m.995-14.901a1 1 0 1 0-1.99 0A5 5 0 0 0 3 6c0 1.098-.5 6-2 7h14c-1.5-1-2-5.902-2-7 0-2.42-1.72-4.44-4.005-4.901" />
-                    </svg>
-                    <span class="nav-label">Reminders</span>
-                </NavLink>
-            </div>
+        <!-- 3. Stock & Daily Intake -->
+        <div class="nav-item px-3">
+            <NavLink class="nav-link d-flex align-items-center gap-3" href="stock">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" style="flex-shrink:0;" viewBox="0 0 16 16">
+                    <path d="M1.828 8.9 8.9 1.827a4 4 0 1 1 5.657 5.657l-7.07 7.071A4 4 0 1 1 1.827 8.9Zm9.128.771 2.893-2.893a3 3 0 1 0-4.243-4.242L6.713 5.429z" />
+                </svg>
+                <span class="nav-label">Stock & Intake</span>
+            </NavLink>
+        </div>
 
-            <!-- Stock & Intake (Capsule/Pill Icon) -->
-            <div class="nav-item px-3">
-                <NavLink class="nav-link d-flex align-items-center gap-3" href="stock">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" style="flex-shrink:0;" viewBox="0 0 16 16">
-                        <path d="M1.828 8.9 8.9 1.827a4 4 0 1 1 5.657 5.657l-7.07 7.071A4 4 0 1 1 1.827 8.9Zm9.128.771 2.893-2.893a3 3 0 1 0-4.243-4.242L6.713 5.429z" />
-                    </svg>
-                    <span class="nav-label">Stock & Intake</span>
-                </NavLink>
-            </div>
+        <!-- 4. Medicines -->
+        <div class="nav-item px-3">
+            <NavLink class="nav-link d-flex align-items-center gap-3" href="medicines">
+                <span style="width:20px; text-align:center; flex-shrink:0;">💊</span>
+                <span class="nav-label">Medicines</span>
+            </NavLink>
+        </div>
 
-            <!-- Medicines -->
-            <div class="nav-item px-3">
-                <NavLink class="nav-link d-flex align-items-center gap-3" href="medicines">
-                    <span style="width:20px; text-align:center; flex-shrink:0;">💊</span>
-                    <span class="nav-label">Medicines</span>
-                </NavLink>
-            </div>
+        <!-- 5. Prescriptions -->
+        <div class="nav-item px-3">
+            <NavLink class="nav-link d-flex align-items-center gap-3" href="prescriptions">
+                <span style="width:20px; text-align:center; flex-shrink:0;">📋</span>
+                <span class="nav-label">Prescriptions</span>
+            </NavLink>
+        </div>
 
-            <!-- Prescriptions -->
-            <div class="nav-item px-3">
-                <NavLink class="nav-link d-flex align-items-center gap-3" href="prescriptions">
-                    <span style="width:20px; text-align:center; flex-shrink:0;">📋</span>
-                    <span class="nav-label">Prescriptions</span>
-                </NavLink>
-            </div>
+        <!-- 6. Schedule -->
+        <div class="nav-item px-3">
+            <NavLink class="nav-link d-flex align-items-center gap-3" href="schedule">
+                <span style="width:20px; text-align:center; flex-shrink:0;">📅</span>
+                <span class="nav-label">Schedule</span>
+            </NavLink>
+        </div>
 
-            <!-- Schedule -->
-            <div class="nav-item px-3">
-                <NavLink class="nav-link d-flex align-items-center gap-3" href="schedule">
-                    <span style="width:20px; text-align:center; flex-shrink:0;">📅</span>
-                    <span class="nav-label">Schedule</span>
-                </NavLink>
-            </div>
+        <!-- 7. Intake History -->
+        <div class="nav-item px-3">
+            <NavLink class="nav-link d-flex align-items-center gap-3" href="history">
+                <span style="width:20px; text-align:center; flex-shrink:0;">📜</span>
+                <span class="nav-label">History</span>
+            </NavLink>
+        </div>
 
-            <!-- Activity Log -->
-            <div class="nav-item px-3">
-                <NavLink class="nav-link d-flex align-items-center gap-3" href="activity">
-                    <span style="width:20px; text-align:center; flex-shrink:0;">🕑</span>
-                    <span class="nav-label">Activity Log</span>
-                </NavLink>
-            </div>
-            <!-- Intake History -->
-            <div class="nav-item px-3">
-                <NavLink class="nav-link d-flex align-items-center gap-3" href="history">
-                    <span style="width:20px; text-align:center; flex-shrink:0;">📜</span>
-                    <span class="nav-label">History</span>
-                </NavLink>
-            </div>
+        <!-- 8. Activity Log -->
+        <div class="nav-item px-3">
+            <NavLink class="nav-link d-flex align-items-center gap-3" href="activity">
+                <span style="width:20px; text-align:center; flex-shrink:0;">🕑</span>
+                <span class="nav-label">Activity Log</span>
+            </NavLink>
+        </div>
 
-            <!-- Profile & Settings -->
-            <div class="nav-item px-3">
-                <NavLink class="nav-link d-flex align-items-center gap-3" href="profile">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" style="flex-shrink:0;" viewBox="0 0 16 16">
-                        <path d="M11 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0" />
-                        <path fill-rule="evenodd" d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8m8-7a7 7 0 0 0-5.468 11.37C3.242 11.226 4.805 10 8 10s4.757 1.225 5.468 2.37A7 7 0 0 0 8 1" />
-                    </svg>
-                    <span class="nav-label">Profile & Settings</span>
-                </NavLink>
-            </div>
+        <!-- 9. Profile & Settings -->
+        <div class="nav-item px-3">
+            <NavLink class="nav-link d-flex align-items-center gap-3" href="profile">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" style="flex-shrink:0;" viewBox="0 0 16 16">
+                    <path d="M11 6a3 3 0 1 1-6 0 3 3 0 0 1 6 0" />
+                    <path fill-rule="evenodd" d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8m8-7a7 7 0 0 0-5.468 11.37C3.242 11.226 4.805 10 8 10s4.757 1.225 5.468 2.37A7 7 0 0 0 8 1" />
+                </svg>
+                <span class="nav-label">Profile & Settings</span>
+            </NavLink>
+        </div>
 
-        </nav>
-    }
-    else
-    {
-        <nav class="flex-column">
-            <div class="nav-item px-3">
-                <NavLink class="nav-link d-flex align-items-center gap-3" href="">
-                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" style="flex-shrink:0;" viewBox="0 0 16 16">
-                        <path d="M6.5 14.5v-3.505c0-.245.25-.495.5-.495h2c.25 0 .5.25.5.5v3.5a.5.5 0 0 0 .5.5h4a.5.5 0 0 0 .5-.5v-7a.5.5 0 0 0-.146-.354L13 5.793V2.5a.5.5 0 0 0-.5-.5h-1a.5.5 0 0 0-.5.5v1.293L8.354 1.146a.5.5 0 0 0-.708 0l-6 6A.5.5 0 0 0 1.5 7.5v7a.5.5 0 0 0 .5.5h4a.5.5 0 0 0 .5-.5" />
-                    </svg>
-                    <span class="nav-label">Home</span>
-                </NavLink>
-            </div>
-        </nav>
-    }
+    </nav>
 </div>

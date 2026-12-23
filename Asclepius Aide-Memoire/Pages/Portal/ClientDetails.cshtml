@@ -136,13 +136,23 @@
                     <th>Schedule</th>
                     <th>Caretaker</th>
                     <th>Phone Sync Status</th>
+                    @if (Model.IsCaretaker)
+                    {
+                        <th class="text-end">Action</th>
+                    }
                 </tr>
             </thead>
             <tbody>
                 @foreach (var p in Model.PushedMeds)
                 {
                     <tr>
-                        <td class="fw-bold">@p.MedicineName (@p.DoseStrength)</td>
+                        <td class="fw-bold">
+                            @p.MedicineName
+                            @if (!string.IsNullOrWhiteSpace(p.DoseStrength))
+                            {
+                                <span class="text-muted fw-normal">(@p.DoseStrength)</span>
+                            }
+                        </td>
                         <td>@p.IntakesPerDay/day • @(p.IsChronic ? "∞ Chronic" : $"{p.DurationDays} days")</td>
                         <td>@p.CaretakerName</td>
                         <td>
@@ -150,6 +160,17 @@
                                 @(p.IsPulledByPhone ? "✓ Received on Phone" : "Pending Phone Sync")
                             </span>
                         </td>
+                        @if (Model.IsCaretaker)
+                        {
+                            <td class="text-end">
+                                <form method="post" asp-page-handler="DeletePushed" class="d-inline"
+                                      onsubmit="return confirm('Are you sure you want to delete this pushed medicine entry?');">
+                                    <input type="hidden" name="pushedId" value="@p.Id" />
+                                    <input type="hidden" name="clientId" value="@Model.ClientUser?.Id" />
+                                    <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2">🗑️</button>
+                                </form>
+                            </td>
+                        }
                     </tr>
                 }
             </tbody>
