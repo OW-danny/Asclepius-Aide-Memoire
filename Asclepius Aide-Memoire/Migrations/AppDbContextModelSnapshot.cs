@@ -80,6 +80,97 @@ namespace Asclepius_Aide_Memoire.Migrations
                     b.ToTable("CareLinks");
                 });
 
+            modelBuilder.Entity("Asclepius_Aide_Memoire.Entities.ClientActiveMedicine", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ChronicConditionName")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ClientEmail")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ClientUserId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DoseStrength")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DurationText")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Form")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Instructions")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("IntakesPerDay")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsChronic")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsLowStock")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("MedicineName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("StockDisplay")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("SyncedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ClientActiveMedicines");
+                });
+
+            modelBuilder.Entity("Asclepius_Aide_Memoire.Entities.ClientChronicCondition", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ClientEmail")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ClientUserId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ConditionName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("DiagnosedDate")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Notes")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("SyncedAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ClientChronicConditions");
+                });
+
             modelBuilder.Entity("Asclepius_Aide_Memoire.Entities.PushedMedicine", b =>
                 {
                     b.Property<Guid>("Id")

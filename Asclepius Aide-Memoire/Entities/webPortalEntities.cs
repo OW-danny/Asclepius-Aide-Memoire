@@ -44,4 +44,34 @@ namespace Asclepius_Aide_Memoire.Entities
         public bool IsPulledByPhone { get; set; } = false;
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }
+    // 4. Snapshot of client's chronic conditions synced from mobile
+    public class ClientChronicCondition
+    {
+        public Guid Id { get; set; }
+        [Required] public string ClientUserId { get; set; } = "";
+        [Required] public string ClientEmail { get; set; } = "";
+        [Required, MaxLength(150)] public string ConditionName { get; set; } = "";
+        public DateTime? DiagnosedDate { get; set; }
+        public string? Notes { get; set; }
+        public DateTime SyncedAt { get; set; } = DateTime.UtcNow;
+    }
+
+    // 5. Snapshot of client's currently active drugs synced from mobile
+    public class ClientActiveMedicine
+    {
+        public Guid Id { get; set; }
+        [Required] public string ClientUserId { get; set; } = "";
+        [Required] public string ClientEmail { get; set; } = "";
+        [Required, MaxLength(150)] public string MedicineName { get; set; } = "";
+        public string DoseStrength { get; set; } = "";
+        public string Form { get; set; } = "";
+        public string StockDisplay { get; set; } = "";
+        public bool IsLowStock { get; set; }
+        public int IntakesPerDay { get; set; }
+        public string DurationText { get; set; } = "";
+        public bool IsChronic { get; set; }
+        public string? ChronicConditionName { get; set; }
+        public string? Instructions { get; set; }
+        public DateTime SyncedAt { get; set; } = DateTime.UtcNow;
+    }
 }

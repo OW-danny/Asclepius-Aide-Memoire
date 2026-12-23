@@ -31,6 +31,7 @@ namespace Asclepius_Aide_Memoire.Controllers
         [HttpPost("upload")]
         public async Task<IActionResult> Upload([FromBody] WebArchiveUploadRequest req)
         {
+
             if (string.IsNullOrWhiteSpace(req.MedicineName) || string.IsNullOrWhiteSpace(req.ClientEmail))
                 return BadRequest("MedicineName and ClientEmail are required.");
 
@@ -46,6 +47,7 @@ namespace Asclepius_Aide_Memoire.Controllers
                 DateFinished = req.DateFinished,
                 Note = string.IsNullOrWhiteSpace(req.Note) ? "Completed treatment." : req.Note.Trim()
             };
+
 
             _db.ArchivedMedicines.Add(entry);
             await _db.SaveChangesAsync();
@@ -88,5 +90,95 @@ namespace Asclepius_Aide_Memoire.Controllers
             await _db.SaveChangesAsync();
             return Ok(new { success = true });
         }
+        public class ClientConditionSyncItem
+        {
+            public Guid Id { get; set; }
+            public string ConditionName { get; set; } = "";
+            public DateTime? DiagnosedDate { get; set; }
+            public string? Notes { get; set; }
+        }
+
+        public class ClientMedicineSyncItem
+        {
+            public Guid Id { get; set; }
+            public string MedicineName { get; set; } = "";
+            public string DoseStrength { get; set; } = "";
+            public string Form { get; set; } = "";
+            public string StockDisplay { get; set; } = "";
+            public bool IsLowStock { get; set; }
+            public int IntakesPerDay { get; set; }
+            public string DurationText { get; set; } = "";
+            public bool IsChronic { get; set; }
+            public string? ChronicConditionName { get; set; }
+            public string? Instructions { get; set; }
+        }
+
+        public class ClientOverviewSyncRequest
+        {
+            public string ClientEmail { get; set; } = "";
+            public List<ClientConditionSyncItem> Conditions { get; set; } = new();
+            public List<ClientMedicineSyncItem> ActiveMedicines { get; set; } = new();
+        }
+        // 4. Mobile syncs client's current Chronic Diseases & Active Medicines for Caretaker/Doctor view
+        [HttpPost("sync-overview")]
+        public async Task<IActionResult> SyncOverview([FromBody] ClientOverviewSyncRequest req)
+        {
+            if (string.IsNullOrWhiteSpace(req.ClientEmail))
+                return BadRequest("ClientEmail is required.");
+
+            var cleanEmail = req.ClientEmail.Trim().ToLowerInvariant();
+            var user = await _userManager.FindByEmailAsync(req.ClientEmail.Trim())
+                       ?? await _db.Users.FirstOrDefaultAsync(u => u.Email != null && u.Email.ToLower() == cleanEmail);
+
+            var clientUserId = user?.Id ?? cleanEmail;
+
+            // Delete old snapshot directly in SQL (no EF tracking conflicts!)
+            await _db.ClientChronicConditions
+                .Where(c => c.ClientUserId == clientUserId || c.ClientEmail == cleanEmail)
+                .ExecuteDeleteAsync();
+
+            await _db.ClientActiveMedicines
+                .Where(m => m.ClientUserId == clientUserId || m.ClientEmail == cleanEmail)
+                .ExecuteDeleteAsync();
+
+            foreach (var c in req.Conditions)
+            {
+                _db.ClientChronicConditions.Add(new ClientChronicCondition
+                {
+                    Id = Guid.NewGuid(),
+                    ClientUserId = clientUserId,
+                    ClientEmail = cleanEmail,
+                    ConditionName = c.ConditionName,
+                    DiagnosedDate = c.DiagnosedDate,
+                    Notes = c.Notes,
+                    SyncedAt = DateTime.UtcNow
+                });
+            }
+
+            foreach (var m in req.ActiveMedicines)
+            {
+                _db.ClientActiveMedicines.Add(new ClientActiveMedicine
+                {
+                    Id = Guid.NewGuid(),
+                    ClientUserId = clientUserId,
+                    ClientEmail = cleanEmail,
+                    MedicineName = m.MedicineName,
+                    DoseStrength = m.DoseStrength,
+                    Form = m.Form,
+                    StockDisplay = m.StockDisplay,
+                    IsLowStock = m.IsLowStock,
+                    IntakesPerDay = m.IntakesPerDay,
+                    DurationText = m.DurationText,
+                    IsChronic = m.IsChronic,
+                    ChronicConditionName = m.ChronicConditionName,
+                    Instructions = m.Instructions,
+                    SyncedAt = DateTime.UtcNow
+                });
+            }
+
+            await _db.SaveChangesAsync();
+            return Ok(new { success = true, conditions = req.Conditions.Count, meds = req.ActiveMedicines.Count });
+        }
     }
+
 }

@@ -60,6 +60,7 @@ public class StockIntakeService
     private readonly AppDatabase _database;
     private readonly NotificationService _notifications;
     private readonly IAuthService _auth;
+    private readonly SemaphoreSlim _overviewSyncLock = new(1, 1);
 
     public StockIntakeService(AppDatabase database, NotificationService notifications, IAuthService auth)
     {
@@ -167,7 +168,8 @@ public class StockIntakeService
         string doctorName,
         string instructions,
         bool isChronic = false,
-        Guid? chronicConditionId = null)
+        Guid? chronicConditionId = null,
+        bool syncToWeb = true)
     {
         var db = await _database.GetAsync();
         var uid = _auth.CurrentUserId;
@@ -276,6 +278,9 @@ public class StockIntakeService
             med.Touch();
             conn.Insert(med);
         });
+
+        if (syncToWeb)
+            _ = SyncOverviewToWebAsync();
     }
 
     public async Task<(bool LowStockTriggered, string Message)> TakeDoseAsync(Guid medicineId, Guid? specificDoseLogId = null)
@@ -370,6 +375,7 @@ public class StockIntakeService
         });
 
         await _notifications.RefreshUpcomingAlarmsAsync();
+        _ = SyncOverviewToWebAsync();
 
         if (isLow && !string.IsNullOrEmpty(medName))
         {
@@ -454,6 +460,7 @@ public class StockIntakeService
             if (string.IsNullOrEmpty(medName))
                 return "Medicine not found.";
 
+            _ = SyncOverviewToWebAsync();
             return $"Added +{addedAmount:0.##} to {medName}! New stock: {newStockText}.";
         }
         catch (Exception ex)
@@ -556,10 +563,113 @@ public class StockIntakeService
                 $"Archived '{payload.MedicineName}' for web and removed from mobile.");
 
             await _notifications.RefreshUpcomingAlarmsAsync();
+            _ = SyncOverviewToWebAsync();
 
             return uploadedLive
                 ? $"Uploaded '{payload.MedicineName}' to web server and deleted from phone!"
                 : $"Saved '{payload.MedicineName}' to Web Queue & deleted from phone!";
+        }
+        catch (Exception ex)
+        {
+            return $"Archive error: {ex.Message}";
+        }
+    }
+
+    public async Task<string> ArchivePrescriptionToWebAsync(
+        Guid prescriptionId,
+        DateTime finishDate,
+        string userNote,
+        bool deleteFromPhone)
+    {
+        try
+        {
+            var db = await _database.GetAsync();
+            var rx = await db.FindAsync<Prescription>(prescriptionId);
+            if (rx == null) return "Prescription not found.";
+
+            var linkedMeds = await db.Table<Medicine>()
+                .Where(m => !m.IsDeleted && m.PrescriptionId == prescriptionId)
+                .ToListAsync();
+
+            var medSummary = linkedMeds.Count > 0
+                ? string.Join(", ", linkedMeds.Select(m => m.Name))
+                : "No linked meds";
+
+            var title = $"Rx: {rx.DoctorName} ({medSummary})";
+            if (title.Length > Limits.MedicineName)
+                title = title[..Limits.MedicineName];
+
+            var combinedNote = string.IsNullOrWhiteSpace(rx.Notes)
+                ? (string.IsNullOrWhiteSpace(userNote) ? "Archived prescription." : userNote.Trim())
+                : (string.IsNullOrWhiteSpace(userNote) ? $"Rx: {rx.Notes}" : $"Rx: {rx.Notes} | Note: {userNote.Trim()}");
+
+            var email = (await GetLiveUserEmailAsync()) ?? "student@gmail.com";
+            var uploadUrl = $"{GetServerBaseUrl()}/api/WebArchive/upload";
+
+            var payload = new WebArchiveUploadDto
+            {
+                ClientEmail = email,
+                MedicineName = title,
+                DateOfUse = rx.IssueDate,
+                DateFinished = finishDate,
+                Note = combinedNote
+            };
+
+            bool uploadedLive = false;
+            try
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+                var response = await http.PostAsJsonAsync(uploadUrl, payload);
+                uploadedLive = response.IsSuccessStatusCode;
+            }
+            catch
+            {
+                uploadedLive = false;
+            }
+
+            await db.RunInTransactionAsync(conn =>
+            {
+                conn.Insert(new WebArchiveOutbox
+                {
+                    ClientEmail = email,
+                    MedicineName = payload.MedicineName,
+                    DateOfUse = payload.DateOfUse,
+                    DateFinished = payload.DateFinished,
+                    Note = payload.Note,
+                    IsUploadedToServer = uploadedLive
+                });
+
+                if (deleteFromPhone)
+                {
+                    rx.IsDeleted = true;
+                    rx.Touch();
+                    conn.Update(rx);
+
+                    foreach (var m in linkedMeds)
+                    {
+                        m.PrescriptionId = null;
+                        m.Touch();
+                        conn.Update(m);
+                    }
+                }
+                else
+                {
+                    rx.IsArchived = true;
+                    rx.Touch();
+                    conn.Update(rx);
+                }
+            });
+
+            await ActivityLogger.LogAsync(
+                db,
+                deleteFromPhone ? ActivityAction.PrescriptionDeleted : ActivityAction.PrescriptionArchived,
+                "Prescription",
+                rx.Id,
+                $"Archived prescription from {rx.DoctorName} for web.");
+
+            return uploadedLive
+                ? $"Uploaded prescription from {rx.DoctorName} to Web Server!"
+                : $"Saved prescription from {rx.DoctorName} to Web Queue (tap Sync when server is online).";
         }
         catch (Exception ex)
         {
@@ -682,7 +792,8 @@ public class StockIntakeService
                     p.AmountPerIntake, p.DurationDays, lowThreshold: 5,
                     doctorName: $"Caretaker: {p.CaretakerName}",
                     instructions: p.Instructions,
-                    isChronic: p.IsChronic);
+                    isChronic: p.IsChronic,
+                    syncToWeb: false);
 
                 await http.PostAsync($"{GetServerBaseUrl()}/api/WebArchive/ack-pulled/{p.Id}", null);
                 added++;
@@ -694,6 +805,78 @@ public class StockIntakeService
         {
             return (0, $"Sync error for '{email}': {ex.Message}");
         }
+    }
+
+    public async Task<(bool Ok, string Message)> SyncOverviewToWebAsync()
+    {
+        var email = await GetLiveUserEmailAsync();
+        if (string.IsNullOrWhiteSpace(email))
+            return (false, "Not logged in with an email.");
+
+        await _overviewSyncLock.WaitAsync();
+        try
+        {
+            var conditions = await GetAllChronicConditionsAsync();
+            var activeMeds = await GetStockListAsync();
+
+            var payload = new
+            {
+                clientEmail = email,
+                conditions = conditions.Select(c => new
+                {
+                    id = c.Id,
+                    conditionName = c.ConditionName,
+                    diagnosedDate = c.DiagnosedDate,
+                    notes = c.Notes
+                }).ToList(),
+                activeMedicines = activeMeds.Select(m => new
+                {
+                    id = m.Medicine.Id,
+                    medicineName = m.TypeInfo.MedicineName,
+                    doseStrength = m.Medicine.Dosage ?? "",
+                    form = m.Medicine.Form ?? "Pill",
+                    stockDisplay = m.StockDisplay,
+                    isLowStock = m.IsLowStock,
+                    intakesPerDay = m.Medicine.IntakesPerDay,
+                    durationText = m.Medicine.IsChronic ? "∞ Infinite" : $"{m.Medicine.DurationDays} days",
+                    isChronic = m.Medicine.IsChronic,
+                    chronicConditionName = m.ChronicCondition?.ConditionName,
+                    instructions = m.Medicine.Instructions
+                }).ToList()
+            };
+
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(6) };
+            var url = $"{GetServerBaseUrl()}/api/WebArchive/sync-overview";
+            var res = await http.PostAsJsonAsync(url, payload);
+
+            if (!res.IsSuccessStatusCode)
+                return (false, $"Overview sync HTTP {(int)res.StatusCode}: {await res.Content.ReadAsStringAsync()}");
+
+            return (true, $"Synced {conditions.Count} disease(s) & {activeMeds.Count} active drug(s) for '{email}'.");
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Overview sync error: {ex.Message}");
+        }
+        finally
+        {
+            _overviewSyncLock.Release();
+        }
+    }
+
+    public async Task<(bool Ok, int AddedCount, string Message)> SyncAllWithWebAsync()
+    {
+        await SyncWebArchiveQueueAsync(forceResendAll: false);
+        var pullRes = await PullCaretakerMedicinesAsync();
+        var overviewRes = await SyncOverviewToWebAsync();
+
+        if (!overviewRes.Ok)
+            return (false, pullRes.AddedCount, overviewRes.Message);
+
+        if (pullRes.AddedCount > 0)
+            return (true, pullRes.AddedCount, $"Received {pullRes.AddedCount} Caretaker med(s)! {overviewRes.Message}");
+
+        return (true, 0, overviewRes.Message);
     }
 
     // CHRONIC CONDITIONS & INFINITE MEDICINES
@@ -736,6 +919,8 @@ public class StockIntakeService
         };
         item.Touch();
         await db.InsertAsync(item);
+
+        _ = SyncOverviewToWebAsync();
         return item;
     }
 
@@ -751,6 +936,8 @@ public class StockIntakeService
         med.DurationDays = 0;
         med.Touch();
         await db.UpdateAsync(med);
+
+        _ = SyncOverviewToWebAsync();
     }
 
     public async Task DeleteChronicConditionAsync(Guid conditionId)
@@ -772,107 +959,7 @@ public class StockIntakeService
             med.Touch();
             await db.UpdateAsync(med);
         }
-    }
-    // 9. ARCHIVE A PRESCRIPTION (+ linked medicine names) TO WEB & OPTIONALLY REMOVE FROM PHONE
-    public async Task<string> ArchivePrescriptionToWebAsync(
-        Guid prescriptionId,
-        DateTime finishDate,
-        string userNote,
-        bool deleteFromPhone)
-    {
-        try
-        {
-            var db = await _database.GetAsync();
-            var rx = await db.FindAsync<Prescription>(prescriptionId);
-            if (rx == null) return "Prescription not found.";
 
-            var linkedMeds = await db.Table<Medicine>()
-                .Where(m => !m.IsDeleted && m.PrescriptionId == prescriptionId)
-                .ToListAsync();
-
-            var medSummary = linkedMeds.Count > 0
-                ? string.Join(", ", linkedMeds.Select(m => m.Name))
-                : "No linked meds";
-
-            var title = $"Rx: {rx.DoctorName} ({medSummary})";
-            if (title.Length > Limits.MedicineName)
-                title = title[..Limits.MedicineName];
-
-            var combinedNote = string.IsNullOrWhiteSpace(rx.Notes)
-                ? (string.IsNullOrWhiteSpace(userNote) ? "Archived prescription." : userNote.Trim())
-                : (string.IsNullOrWhiteSpace(userNote) ? $"Rx: {rx.Notes}" : $"Rx: {rx.Notes} | Note: {userNote.Trim()}");
-
-            var email = (await GetLiveUserEmailAsync()) ?? "student@gmail.com";
-            var uploadUrl = $"{GetServerBaseUrl()}/api/WebArchive/upload";
-
-            var payload = new WebArchiveUploadDto
-            {
-                ClientEmail = email,
-                MedicineName = title,
-                DateOfUse = rx.IssueDate,
-                DateFinished = finishDate,
-                Note = combinedNote
-            };
-
-            bool uploadedLive = false;
-            try
-            {
-                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-                var response = await http.PostAsJsonAsync(uploadUrl, payload);
-                uploadedLive = response.IsSuccessStatusCode;
-            }
-            catch
-            {
-                uploadedLive = false;
-            }
-
-            await db.RunInTransactionAsync(conn =>
-            {
-                conn.Insert(new WebArchiveOutbox
-                {
-                    ClientEmail = email,
-                    MedicineName = payload.MedicineName,
-                    DateOfUse = payload.DateOfUse,
-                    DateFinished = payload.DateFinished,
-                    Note = payload.Note,
-                    IsUploadedToServer = uploadedLive
-                });
-
-                if (deleteFromPhone)
-                {
-                    rx.IsDeleted = true;
-                    rx.Touch();
-                    conn.Update(rx);
-
-                    foreach (var m in linkedMeds)
-                    {
-                        m.PrescriptionId = null;
-                        m.Touch();
-                        conn.Update(m);
-                    }
-                }
-                else
-                {
-                    rx.IsArchived = true;
-                    rx.Touch();
-                    conn.Update(rx);
-                }
-            });
-
-            await ActivityLogger.LogAsync(
-                db,
-                deleteFromPhone ? ActivityAction.PrescriptionDeleted : ActivityAction.PrescriptionArchived,
-                "Prescription",
-                rx.Id,
-                $"Archived prescription from {rx.DoctorName} for web.");
-
-            return uploadedLive
-                ? $"Uploaded prescription from {rx.DoctorName} to Web Server!"
-                : $"Saved prescription from {rx.DoctorName} to Web Queue (tap Sync when server is online).";
-        }
-        catch (Exception ex)
-        {
-            return $"Archive error: {ex.Message}";
-        }
+        _ = SyncOverviewToWebAsync();
     }
 }

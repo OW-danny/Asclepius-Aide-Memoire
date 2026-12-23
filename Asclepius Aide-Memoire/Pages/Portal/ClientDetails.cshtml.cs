@@ -22,6 +22,10 @@ namespace Asclepius_Aide_Memoire.Pages.Portal
         public IdentityUser? ClientUser { get; set; }
         public bool IsCaretaker => User.IsInRole("caretaker");
         public string Message { get; set; } = "";
+
+        public List<ClientChronicCondition> ChronicConditions { get; set; } = new();
+        public List<ClientActiveMedicine> ActiveMedicines { get; set; } = new();
+        public List<ClientActiveMedicine> ChronicMedicines => ActiveMedicines.Where(m => m.IsChronic).ToList();
         public List<ArchivedMedicine> Archives { get; set; } = new();
         public List<PushedMedicine> PushedMeds { get; set; } = new();
 
@@ -75,8 +79,6 @@ namespace Asclepius_Aide_Memoire.Pages.Portal
             await _db.SaveChangesAsync();
 
             TempData["PushMessage"] = $"Pushed '{pushed.MedicineName}'! Tell your client to tap '📩 Sync Caretaker' on their phone.";
-
-            // Post-Redirect-Get: prevents duplicate pushes when refreshing the browser!
             return RedirectToPage("/Portal/ClientDetails", new { clientId = ClientId });
         }
 
@@ -109,6 +111,17 @@ namespace Asclepius_Aide_Memoire.Pages.Portal
             if (ClientUser == null) return false;
 
             var clientEmail = (ClientUser.Email ?? "").ToLowerInvariant();
+
+            ChronicConditions = await _db.ClientChronicConditions
+                .Where(c => c.ClientUserId == clientId || c.ClientEmail == clientEmail)
+                .OrderBy(c => c.ConditionName)
+                .ToListAsync();
+
+            ActiveMedicines = await _db.ClientActiveMedicines
+                .Where(m => m.ClientUserId == clientId || m.ClientEmail == clientEmail)
+                .OrderBy(m => m.MedicineName)
+                .ToListAsync();
+
             Archives = await _db.ArchivedMedicines
                 .Where(a => a.ClientUserId == clientId || a.ClientEmail == clientEmail)
                 .OrderByDescending(a => a.DateFinished)

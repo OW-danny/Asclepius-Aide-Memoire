@@ -2,178 +2,460 @@
 @model Asclepius_Aide_Memoire.Pages.Portal.ClientDetailsModel
 @{
     Layout = "_Layout";
-    ViewData["Title"] = "Client Details";
+    ViewData["Title"] = "Client Clinical Overview";
 }
 
-<a href="/Portal/Index" class="btn btn-outline-secondary btn-sm mb-3">← Back to Client List</a>
+<style>
+    .section-header {
+        cursor: pointer;
+        user-select: none;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 12px 16px;
+        background: #ffffff;
+        border-radius: 14px;
+    }
+
+        .section-header:hover {
+            background: #f8fafc;
+        }
+
+    .stat-pill {
+        background: #ffffff;
+        border-radius: 14px;
+        padding: 12px;
+        text-align: center;
+        border: 1px solid rgba(15, 23, 42, 0.06);
+    }
+</style>
+
+<!-- TOP NAVIGATION & CONTROLS -->
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <a href="/Portal/Index" class="btn btn-outline-secondary btn-sm">← Back to Client List</a>
+    <div class="d-flex gap-2">
+        <button type="button" class="btn btn-outline-primary btn-sm" onclick="setAllPanels(true)">▼ Expand All (Big)</button>
+        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="setAllPanels(false)">▲ Collapse All (Small)</button>
+    </div>
+</div>
 
 @if (!string.IsNullOrEmpty(Model.Message))
 {
     <div class="alert alert-success small">@Model.Message</div>
 }
 
-<div class="d-flex justify-content-between align-items-center mb-3">
-    <div>
-        <h3 class="fw-bold mb-0">👤 Client: @Model.ClientUser?.UserName</h3>
-        <small class="text-muted">@Model.ClientUser?.Email</small>
+<!-- CLIENT HEADER CARD -->
+<div class="card shadow-sm p-3 mb-3">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+        <div>
+            <h3 class="fw-bold mb-0">👤 @Model.ClientUser?.UserName</h3>
+            <small class="text-muted">@Model.ClientUser?.Email</small>
+        </div>
+        <span class="badge @(Model.IsCaretaker ? "bg-success" : "bg-info text-dark") px-3 py-2">
+            @(Model.IsCaretaker ? "Caretaker Access (View + Push Meds)" : "Doctor Access (Read-Only)")
+        </span>
     </div>
-    <span class="badge @(Model.IsCaretaker ? "bg-success" : "bg-info text-dark")">
-        @(Model.IsCaretaker ? "Caretaker Access (View + Push Meds)" : "Doctor Access (Read-Only)")
-    </span>
 </div>
 
-<!-- 1. CARETAKER ONLY: PUSH MEDICINE TO CLIENT'S PHONE -->
+<!-- SUMMARY TILES -->
+<div class="row g-2 mb-4">
+    <div class="col-6 col-md-3">
+        <div class="stat-pill shadow-sm">
+            <div class="fs-4 fw-bold text-primary">@Model.ChronicConditions.Count</div>
+            <small class="text-muted">🩺 Chronic Diseases</small>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="stat-pill shadow-sm">
+            <div class="fs-4 fw-bold text-info">@Model.ChronicMedicines.Count</div>
+            <small class="text-muted">∞ Chronic Meds</small>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="stat-pill shadow-sm">
+            <div class="fs-4 fw-bold text-success">@Model.ActiveMedicines.Count</div>
+            <small class="text-muted">💊 Active Drugs Total</small>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="stat-pill shadow-sm">
+            <div class="fs-4 fw-bold text-secondary">@Model.Archives.Count</div>
+            <small class="text-muted">📜 Old Archived Meds</small>
+        </div>
+    </div>
+</div>
+
+<!-- =========================================================
+     SECTION 1: CHRONIC DISEASES & CHRONIC MEDICINES (∞)
+     ========================================================= -->
+<div class="card shadow-sm mb-3 overflow-hidden">
+    <div class="section-header" onclick="togglePanel('secChronic', 'btnChronic')">
+        <div class="d-flex align-items-center gap-2">
+            <h5 class="fw-bold mb-0">🩺 Chronic Diseases &amp; Ongoing Meds (∞)</h5>
+            <span class="badge bg-primary">@Model.ChronicConditions.Count Diseases • @Model.ChronicMedicines.Count Meds</span>
+        </div>
+        <button id="btnChronic" type="button" class="btn btn-outline-secondary btn-sm toggle-btn">▲ Hide (Small)</button>
+    </div>
+    <div id="secChronic" class="collapsible-body px-3 pb-3 pt-1 border-top">
+        @if (Model.ChronicConditions.Count == 0 && Model.ChronicMedicines.Count == 0)
+        {
+            <p class="text-muted small mb-0 mt-2">
+                No chronic conditions or ongoing (∞) medicines synced yet. (Client can tap <strong>📩 Sync Caretaker</strong> on mobile to refresh).
+            </p>
+        }
+        else
+        {
+            @if (Model.ChronicConditions.Count > 0)
+            {
+                <h6 class="fw-bold text-muted small text-uppercase mt-2 mb-2">Diagnosed Chronic Conditions</h6>
+                <table class="table table-sm align-middle mb-3">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Chronic Disease</th>
+                            <th>Since</th>
+                            <th>Notes</th>
+                            <th>Associated Meds (∞)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var c in Model.ChronicConditions)
+                        {
+                            var linkedMeds = Model.ChronicMedicines
+                                .Where(m => string.Equals(m.ChronicConditionName, c.ConditionName, StringComparison.OrdinalIgnoreCase))
+                                .ToList();
+
+                            <tr>
+                                <td class="fw-bold text-primary">🩺 @c.ConditionName</td>
+                                <td class="small text-muted">@(c.DiagnosedDate?.ToString("yyyy-MM-dd") ?? "—")</td>
+                                <td class="small">@(string.IsNullOrEmpty(c.Notes) ? "—" : c.Notes)</td>
+                                <td>
+                                    @if (linkedMeds.Count == 0)
+                                    {
+                                        <span class="text-muted small">None linked</span>
+                                    }
+                                    else
+                                    {
+                                        @foreach (var lm in linkedMeds)
+                                        {
+                                            <span class="badge bg-info text-dark me-1 mb-1">
+                                                💊 @lm.MedicineName (@lm.StockDisplay)
+                                            </span>
+                                        }
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+
+            @if (Model.ChronicMedicines.Count > 0)
+            {
+                <h6 class="fw-bold text-muted small text-uppercase mt-2 mb-2">All Chronic Medicines Currently Used (∞)</h6>
+                <table class="table table-sm align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Medicine</th>
+                            <th>Condition</th>
+                            <th>Schedule</th>
+                            <th>Stock Left</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var cm in Model.ChronicMedicines)
+                        {
+                            <tr>
+                                <td class="fw-bold">
+                                    @cm.MedicineName
+                                    @if (!string.IsNullOrWhiteSpace(cm.DoseStrength))
+                                    {
+                                        <small class="text-muted fw-normal">(@cm.DoseStrength)</small>
+                                    }
+                                </td>
+                                <td><span class="badge bg-primary">@(cm.ChronicConditionName ?? "∞ Chronic")</span></td>
+                                <td class="small">@cm.IntakesPerDay/day • ∞ Ongoing</td>
+                                <td>
+                                    <span class="fw-bold @(cm.IsLowStock ? "text-danger" : "text-success")">@cm.StockDisplay</span>
+                                    @if (cm.IsLowStock)
+                                    {
+                                        <span class="badge bg-danger ms-1">LOW</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            }
+        }
+    </div>
+</div>
+
+<!-- =========================================================
+     SECTION 2: ALL CURRENT DRUGS CLIENT IS USING OVERALL
+     ========================================================= -->
+<div class="card shadow-sm mb-3 overflow-hidden">
+    <div class="section-header" onclick="togglePanel('secActiveMeds', 'btnActiveMeds')">
+        <div class="d-flex align-items-center gap-2">
+            <h5 class="fw-bold mb-0">💊 Current Drugs Using Overall</h5>
+            <span class="badge bg-success">@Model.ActiveMedicines.Count Active</span>
+        </div>
+        <button id="btnActiveMeds" type="button" class="btn btn-outline-secondary btn-sm toggle-btn">▲ Hide (Small)</button>
+    </div>
+    <div id="secActiveMeds" class="collapsible-body px-3 pb-3 pt-1 border-top">
+        @if (Model.ActiveMedicines.Count == 0)
+        {
+            <p class="text-muted small mb-0 mt-2">No active medicines synced from client's phone yet.</p>
+        }
+        else
+        {
+            <table class="table table-sm align-middle mb-0 mt-2">
+                <thead class="table-light">
+                    <tr>
+                        <th>Drug Name &amp; Dose</th>
+                        <th>Type</th>
+                        <th>Schedule &amp; Duration</th>
+                        <th>Stock Left</th>
+                        <th>Instructions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var m in Model.ActiveMedicines)
+                    {
+                        <tr>
+                            <td class="fw-bold">
+                                @m.MedicineName
+                                @if (!string.IsNullOrWhiteSpace(m.DoseStrength))
+                                {
+                                    <small class="text-muted fw-normal d-block">@m.DoseStrength</small>
+                                }
+                            </td>
+                            <td><span class="badge bg-info text-dark">@m.Form</span></td>
+                            <td class="small">
+                                @m.IntakesPerDay/day •
+                                @if (m.IsChronic)
+                                {
+                                    <span class="badge bg-primary">∞ Chronic</span>
+                                }
+                                else
+                                {
+                                    <span>@m.DurationText</span>
+                                }
+                            </td>
+                            <td>
+                                <span class="fw-bold @(m.IsLowStock ? "text-danger" : "text-primary")">@m.StockDisplay</span>
+                                @if (m.IsLowStock)
+                                {
+                                    <span class="badge bg-danger ms-1">⚠️ LOW</span>
+                                }
+                            </td>
+                            <td class="small text-muted">@(string.IsNullOrEmpty(m.Instructions) ? "—" : m.Instructions)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+</div>
+
+<!-- =========================================================
+     SECTION 3 (CARETAKER ONLY): PUSH NEW MEDICINE TO CLIENT
+     ========================================================= -->
 @if (Model.IsCaretaker)
 {
-    <div class="card shadow-sm border-success p-3 mb-4">
-        <h5 class="fw-bold text-success mb-3">➕ Push New Medicine to Client's Phone</h5>
-        <form method="post" asp-page-handler="PushMedicine">
-            <input type="hidden" name="ClientId" value="@Model.ClientUser?.Id" />
+    <div class="card shadow-sm border-success mb-3 overflow-hidden">
+        <div class="section-header" onclick="togglePanel('secPushForm', 'btnPushForm')">
+            <h5 class="fw-bold text-success mb-0">➕ Push New Medicine to Client's Phone</h5>
+            <button id="btnPushForm" type="button" class="btn btn-outline-success btn-sm toggle-btn">▲ Hide (Small)</button>
+        </div>
+        <div id="secPushForm" class="collapsible-body px-3 pb-3 pt-2 border-top">
+            <form method="post" asp-page-handler="PushMedicine">
+                <input type="hidden" name="ClientId" value="@Model.ClientUser?.Id" />
 
-            <div class="row g-2 mb-2">
-                <div class="col-md-5">
-                    <label class="form-label small fw-semibold">Medicine Name</label>
-                    <input name="MedicineName" class="form-control form-control-sm" placeholder="e.g. Metformin" required />
-                </div>
-                <div class="col-md-3">
-                    <label class="form-label small fw-semibold">Dose</label>
-                    <input name="DoseStrength" class="form-control form-control-sm" placeholder="500mg" />
-                </div>
-                <div class="col-md-4">
-                    <label class="form-label small fw-semibold">Type</label>
-                    <select name="Category" class="form-select form-select-sm">
-                        <option value="0">Pill</option>
-                        <option value="1">Syrup (cc)</option>
-                        <option value="2">Cream</option>
-                    </select>
-                </div>
-            </div>
-
-            <div class="row g-2 mb-2">
-                <div class="col-md-3">
-                    <label class="form-label small fw-semibold">Initial Stock</label>
-                    <input name="InitialStock" type="number" step="0.5" value="20" class="form-control form-control-sm" required />
-                </div>
-                <div class="col-md-3">
-                    <label class="form-label small fw-semibold">Intakes / Day</label>
-                    <input name="IntakesPerDay" type="number" min="1" max="12" value="2" class="form-control form-control-sm" required />
-                </div>
-                <div class="col-md-3">
-                    <label class="form-label small fw-semibold">Amount / Intake</label>
-                    <input name="AmountPerIntake" type="number" step="0.5" value="1" class="form-control form-control-sm" required />
-                </div>
-                <div class="col-md-3">
-                    <label class="form-label small fw-semibold">Duration (Days)</label>
-                    <input name="DurationDays" type="number" min="1" value="14" class="form-control form-control-sm" />
-                </div>
-            </div>
-
-            <div class="row g-2 align-items-center mb-3">
-                <div class="col-md-8">
-                    <input name="Instructions" class="form-control form-control-sm" placeholder="Instructions (e.g. Take after breakfast)" />
-                </div>
-                <div class="col-md-4">
-                    <div class="form-check">
-                        <input class="form-check-input" type="checkbox" name="IsChronic" value="true" id="pushChronic" />
-                        <label class="form-check-label small fw-semibold" for="pushChronic">∞ Infinite (Chronic)</label>
+                <div class="row g-2 mb-2">
+                    <div class="col-md-5">
+                        <label class="form-label small fw-semibold">Medicine Name</label>
+                        <input name="MedicineName" class="form-control form-control-sm" placeholder="e.g. Metformin" required />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold">Dose</label>
+                        <input name="DoseStrength" class="form-control form-control-sm" placeholder="500mg" />
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label small fw-semibold">Type</label>
+                        <select name="Category" class="form-select form-select-sm">
+                            <option value="0">Pill</option>
+                            <option value="1">Syrup (cc)</option>
+                            <option value="2">Cream</option>
+                        </select>
                     </div>
                 </div>
-            </div>
 
-            <button type="submit" class="btn btn-success btn-sm w-100">
-                📤 Push Medicine to Client's Mobile App
-            </button>
-        </form>
+                <div class="row g-2 mb-2">
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold">Initial Stock</label>
+                        <input name="InitialStock" type="number" step="0.5" value="20" class="form-control form-control-sm" required />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold">Intakes / Day</label>
+                        <input name="IntakesPerDay" type="number" min="1" max="12" value="2" class="form-control form-control-sm" required />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold">Amount / Intake</label>
+                        <input name="AmountPerIntake" type="number" step="0.5" value="1" class="form-control form-control-sm" required />
+                    </div>
+                    <div class="col-md-3">
+                        <label class="form-label small fw-semibold">Duration (Days)</label>
+                        <input name="DurationDays" type="number" min="1" value="14" class="form-control form-control-sm" />
+                    </div>
+                </div>
+
+                <div class="row g-2 align-items-center mb-3">
+                    <div class="col-md-8">
+                        <input name="Instructions" class="form-control form-control-sm" placeholder="Instructions (e.g. Take after breakfast)" />
+                    </div>
+                    <div class="col-md-4">
+                        <div class="form-check">
+                            <input class="form-check-input" type="checkbox" name="IsChronic" value="true" id="pushChronic" />
+                            <label class="form-check-label small fw-semibold" for="pushChronic">∞ Infinite (Chronic)</label>
+                        </div>
+                    </div>
+                </div>
+
+                <button type="submit" class="btn btn-success btn-sm w-100">
+                    📤 Push Medicine to Client's Mobile App
+                </button>
+            </form>
+        </div>
     </div>
 }
 
-<!-- 2. CLIENT'S ARCHIVED OLD MEDICINES (READ-ONLY) -->
-<div class="card shadow-sm p-3 mb-4">
-    <h5 class="fw-bold mb-3">📜 Client's Old Medicine Archive</h5>
-    @if (Model.Archives.Count == 0)
-    {
-        <p class="text-muted small mb-0">No old medicines archived by this client yet.</p>
-    }
-    else
-    {
-        <table class="table table-sm align-middle mb-0">
-            <thead class="table-light">
-                <tr>
-                    <th>Medicine</th>
-                    <th>Started</th>
-                    <th>Finished</th>
-                    <th>Note / Effect</th>
-                </tr>
-            </thead>
-            <tbody>
-                @foreach (var a in Model.Archives)
-                {
+<!-- =========================================================
+     SECTION 4: CLIENT'S OLD MEDICINE ARCHIVE
+     ========================================================= -->
+<div class="card shadow-sm mb-3 overflow-hidden">
+    <div class="section-header" onclick="togglePanel('secArchive', 'btnArchive')">
+        <div class="d-flex align-items-center gap-2">
+            <h5 class="fw-bold mb-0">📜 Client's Old Medicine Archive</h5>
+            <span class="badge bg-secondary">@Model.Archives.Count</span>
+        </div>
+        <button id="btnArchive" type="button" class="btn btn-outline-secondary btn-sm toggle-btn">▲ Hide (Small)</button>
+    </div>
+    <div id="secArchive" class="collapsible-body px-3 pb-3 pt-1 border-top">
+        @if (Model.Archives.Count == 0)
+        {
+            <p class="text-muted small mb-0 mt-2">No old medicines archived by this client yet.</p>
+        }
+        else
+        {
+            <table class="table table-sm align-middle mb-0 mt-2">
+                <thead class="table-light">
                     <tr>
-                        <td class="fw-bold">@a.MedicineName</td>
-                        <td>@a.DateOfUse.ToString("yyyy-MM-dd")</td>
-                        <td>@a.DateFinished.ToString("yyyy-MM-dd")</td>
-                        <td>@a.Note</td>
+                        <th>Medicine</th>
+                        <th>Started</th>
+                        <th>Finished</th>
+                        <th>Note / Effect</th>
                     </tr>
-                }
-            </tbody>
-        </table>
-    }
+                </thead>
+                <tbody>
+                    @foreach (var a in Model.Archives)
+                    {
+                        <tr>
+                            <td class="fw-bold">@a.MedicineName</td>
+                            <td>@a.DateOfUse.ToString("yyyy-MM-dd")</td>
+                            <td>@a.DateFinished.ToString("yyyy-MM-dd")</td>
+                            <td>@a.Note</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
 </div>
 
-<!-- 3. MEDICINES PUSHED BY CARETAKER -->
-<div class="card shadow-sm p-3">
-    <h5 class="fw-bold mb-3">📤 Medicines Pushed to Client</h5>
-    @if (Model.PushedMeds.Count == 0)
-    {
-        <p class="text-muted small mb-0">No medicines pushed to this client yet.</p>
-    }
-    else
-    {
-        <table class="table table-sm align-middle mb-0">
-            <thead class="table-light">
-                <tr>
-                    <th>Medicine</th>
-                    <th>Schedule</th>
-                    <th>Caretaker</th>
-                    <th>Phone Sync Status</th>
-                    @if (Model.IsCaretaker)
-                    {
-                        <th class="text-end">Action</th>
-                    }
-                </tr>
-            </thead>
-            <tbody>
-                @foreach (var p in Model.PushedMeds)
-                {
+<!-- =========================================================
+     SECTION 5: MEDICINES PUSHED BY CARETAKER
+     ========================================================= -->
+<div class="card shadow-sm mb-4 overflow-hidden">
+    <div class="section-header" onclick="togglePanel('secPushed', 'btnPushed')">
+        <div class="d-flex align-items-center gap-2">
+            <h5 class="fw-bold mb-0">📤 Medicines Pushed to Client</h5>
+            <span class="badge bg-warning text-dark">@Model.PushedMeds.Count</span>
+        </div>
+        <button id="btnPushed" type="button" class="btn btn-outline-secondary btn-sm toggle-btn">▲ Hide (Small)</button>
+    </div>
+    <div id="secPushed" class="collapsible-body px-3 pb-3 pt-1 border-top">
+        @if (Model.PushedMeds.Count == 0)
+        {
+            <p class="text-muted small mb-0 mt-2">No medicines pushed to this client yet.</p>
+        }
+        else
+        {
+            <table class="table table-sm align-middle mb-0 mt-2">
+                <thead class="table-light">
                     <tr>
-                        <td class="fw-bold">
-                            @p.MedicineName
-                            @if (!string.IsNullOrWhiteSpace(p.DoseStrength))
-                            {
-                                <span class="text-muted fw-normal">(@p.DoseStrength)</span>
-                            }
-                        </td>
-                        <td>@p.IntakesPerDay/day • @(p.IsChronic ? "∞ Chronic" : $"{p.DurationDays} days")</td>
-                        <td>@p.CaretakerName</td>
-                        <td>
-                            <span class="badge @(p.IsPulledByPhone ? "bg-success" : "bg-warning text-dark")">
-                                @(p.IsPulledByPhone ? "✓ Received on Phone" : "Pending Phone Sync")
-                            </span>
-                        </td>
+                        <th>Medicine</th>
+                        <th>Schedule</th>
+                        <th>Caretaker</th>
+                        <th>Phone Sync Status</th>
                         @if (Model.IsCaretaker)
                         {
-                            <td class="text-end">
-                                <form method="post" asp-page-handler="DeletePushed" class="d-inline"
-                                      onsubmit="return confirm('Are you sure you want to delete this pushed medicine entry?');">
-                                    <input type="hidden" name="pushedId" value="@p.Id" />
-                                    <input type="hidden" name="clientId" value="@Model.ClientUser?.Id" />
-                                    <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2">🗑️</button>
-                                </form>
-                            </td>
+                            <th class="text-end">Action</th>
                         }
                     </tr>
-                }
-            </tbody>
-        </table>
-    }
+                </thead>
+                <tbody>
+                    @foreach (var p in Model.PushedMeds)
+                    {
+                        <tr>
+                            <td class="fw-bold">
+                                @p.MedicineName
+                                @if (!string.IsNullOrWhiteSpace(p.DoseStrength))
+                                {
+                                    <span class="text-muted fw-normal">(@p.DoseStrength)</span>
+                                }
+                            </td>
+                            <td>@p.IntakesPerDay/day • @(p.IsChronic ? "∞ Chronic" : $"{p.DurationDays} days")</td>
+                            <td>@p.CaretakerName</td>
+                            <td>
+                                <span class="badge @(p.IsPulledByPhone ? "bg-success" : "bg-warning text-dark")">
+                                    @(p.IsPulledByPhone ? "✓ Received on Phone" : "Pending Phone Sync")
+                                </span>
+                            </td>
+                            @if (Model.IsCaretaker)
+                            {
+                                <td class="text-end">
+                                    <form method="post" asp-page-handler="DeletePushed" class="d-inline"
+                                          onsubmit="return confirm('Delete this pushed medicine entry?');">
+                                        <input type="hidden" name="pushedId" value="@p.Id" />
+                                        <input type="hidden" name="clientId" value="@Model.ClientUser?.Id" />
+                                        <button type="submit" class="btn btn-outline-danger btn-sm py-0 px-2">🗑️</button>
+                                    </form>
+                                </td>
+                            }
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
 </div>
+
+<script>
+    function togglePanel(bodyId, btnId) {
+        const body = document.getElementById(bodyId);
+        const btn = document.getElementById(btnId);
+        if (!body || !btn) return;
+        const isHidden = body.style.display === 'none';
+        body.style.display = isHidden ? 'block' : 'none';
+        btn.textContent = isHidden ? '▲ Hide (Small)' : '▼ Show (Big)';
+    }
+
+    function setAllPanels(expand) {
+        document.querySelectorAll('.collapsible-body').forEach(el => {
+            el.style.display = expand ? 'block' : 'none';
+        });
+        document.querySelectorAll('.toggle-btn').forEach(btn => {
+            btn.textContent = expand ? '▲ Hide (Small)' : '▼ Show (Big)';
+        });
+    }
+</script>

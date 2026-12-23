@@ -18,7 +18,7 @@
                 ➕ Manage Meds
             </button>
             <button type="button" class="btn btn-primary btn-sm" @onclick="CheckCaretakerMeds">
-                📩 Sync Caretaker
+                🔄 Sync with Web
             </button>
         </div>
     </div>
@@ -34,7 +34,7 @@
                         ➕ Add in Medicines
                     </button>
                     <button type="button" class="btn btn-outline-primary btn-sm" @onclick="CheckCaretakerMeds">
-                        📩 Sync Caretaker
+                        🔄 Sync with Web
                     </button>
                 </div>
             </div>
@@ -388,9 +388,14 @@
 
     private async Task CheckCaretakerMeds()
     {
-        var res = await StockService.PullCaretakerMedicinesAsync();
-        if (res.AddedCount > 0) Ui.Success(res.Message, "New Medicine Received!");
-        else Ui.Info(res.Message, "Caretaker Sync");
+        var res = await StockService.SyncAllWithWebAsync();
+        if (!res.Ok)
+            Ui.Error(res.Message, "Sync Error");
+        else if (res.AddedCount > 0)
+            Ui.Success(res.Message, "New Medicine & Sync Complete!");
+        else
+            Ui.Success(res.Message, "Synced with Web");
+
         await LoadData();
     }
 
@@ -421,4 +426,5 @@
         Ui.Success($"Cleared {removed} uploaded record(s) from your phone!", "Phone History Cleaned");
         await LoadData();
     }
+
 }
