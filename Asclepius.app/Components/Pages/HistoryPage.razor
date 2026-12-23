@@ -1,0 +1,320 @@
+﻿@page "/history"
+@using MedReminder.Data
+@using Asclepius.App.Services
+@inject AppDatabase Database
+@inject DoseSchedulerService Scheduler
+@inject IAuthService Auth
+@inject UserSettingsService Settings
+@inject UiFeedbackService Ui
+
+<div class="container-fluid px-2 py-3" style="max-width: 500px; overflow-x: hidden;">
+
+    <!-- TITLE -->
+    <div class="mb-3">
+        <h3 class="fw-bold mb-0">📜 Intake History</h3>
+        <small class="text-muted">Record of taken, missed & skipped doses</small>
+    </div>
+
+    <!-- ADHERENCE SUMMARY BAR -->
+    <div class="row g-2 mb-3">
+        <div class="col-3">
+            <div class="card shadow-sm border-0 text-center py-2">
+                <div class="fs-5 fw-bold text-primary">@AdherencePercent%</div>
+                <small class="text-muted" style="font-size: 11px;">Adherence</small>
+            </div>
+        </div>
+        <div class="col-3">
+            <div class="card shadow-sm border-0 text-center py-2">
+                <div class="fs-5 fw-bold text-success">@TakenCount</div>
+                <small class="text-muted" style="font-size: 11px;">Taken</small>
+            </div>
+        </div>
+        <div class="col-3">
+            <div class="card shadow-sm border-0 text-center py-2">
+                <div class="fs-5 fw-bold text-danger">@MissedCount</div>
+                <small class="text-muted" style="font-size: 11px;">Missed</small>
+            </div>
+        </div>
+        <div class="col-3">
+            <div class="card shadow-sm border-0 text-center py-2">
+                <div class="fs-5 fw-bold text-secondary">@SkippedCount</div>
+                <small class="text-muted" style="font-size: 11px;">Skipped</small>
+            </div>
+        </div>
+    </div>
+
+    <!-- FILTERS -->
+    <div class="card shadow-sm border-0 mb-3 bg-light">
+        <div class="card-body py-2">
+            <!-- Quick Date Presets -->
+            <div class="d-flex gap-1 mb-2">
+                <button type="button" class="btn btn-outline-primary btn-sm flex-fill py-1" @onclick="SetTodayRange">Today</button>
+                <button type="button" class="btn btn-outline-primary btn-sm flex-fill py-1" @onclick="SetWeekRange">Last 7 Days</button>
+                <button type="button" class="btn btn-outline-primary btn-sm flex-fill py-1" @onclick="ClearFilters">All Time</button>
+            </div>
+
+            <div class="row g-2 mb-2">
+                <div class="col-6">
+                    <select class="form-select form-select-sm" @bind="filterMedName" @bind:after="ResetPaging">
+                        <option value="">All medicines</option>
+                        @foreach (var name in distinctMedNames)
+                        {
+                            <option value="@name">@name</option>
+                        }
+                    </select>
+                </div>
+                <div class="col-6">
+                    <select class="form-select form-select-sm" @bind="filterStatus" @bind:after="ResetPaging">
+                        <option value="">All statuses</option>
+                        <option value="@((int)DoseStatus.Taken)">✓ Taken</option>
+                        <option value="@((int)DoseStatus.Missed)">✕ Missed</option>
+                        <option value="@((int)DoseStatus.Skipped)">⏭️ Skipped</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="row g-2 mb-2">
+                <div class="col-6">
+                    <label class="form-label small fw-semibold mb-0">From</label>
+                    <input type="date" class="form-control form-control-sm" @bind="fromDate" @bind:after="ResetPaging" />
+                </div>
+                <div class="col-6">
+                    <label class="form-label small fw-semibold mb-0">To</label>
+                    <input type="date" class="form-control form-control-sm" @bind="toDate" @bind:after="ResetPaging" />
+                </div>
+            </div>
+
+            <div class="d-flex justify-content-between align-items-center">
+                <small class="text-muted">@Filtered.Count record@(Filtered.Count == 1 ? "" : "s")</small>
+                @if (Filtered.Count > 0)
+                {
+                    <button type="button" class="btn btn-link btn-sm text-danger p-0 text-decoration-none" @onclick="DeleteFilteredLogs">
+                        🗑️ Clear shown (@Filtered.Count)
+                    </button>
+                }
+            </div>
+        </div>
+    </div>
+
+    <!-- HISTORY LIST -->
+    @if (Filtered.Count == 0)
+    {
+        <div class="card shadow-sm border-0">
+            <div class="card-body text-center text-muted small py-5">
+                No intake history matches your filters yet.
+            </div>
+        </div>
+    }
+    else
+    {
+        @foreach (var item in Filtered.Take(visibleCount))
+        {
+            var scheduledLocal = ToLocal(item.ScheduledAt);
+            DateTime? takenLocal = item.TakenAt.HasValue ? ToLocal(item.TakenAt.Value) : null;
+
+            <div class="card shadow-sm border-0 mb-2 border-start border-4 @GetBorderClass(item.Status)">
+                <div class="card-body py-2 px-3">
+                    <div class="d-flex justify-content-between align-items-start mb-1">
+                        <div>
+                            <strong class="d-block">@item.MedicineName</strong>
+                            @if (!string.IsNullOrEmpty(item.Dosage))
+                            {
+                                <small class="text-muted">@item.Dosage</small>
+                            }
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="badge @GetBadgeClass(item.Status)">@item.Status</span>
+                            <button type="button"
+                                    class="btn btn-outline-danger btn-sm py-0 px-2"
+                                    title="Delete entry"
+                                    @onclick="() => DeleteSingleLog(item)">
+                                🗑️
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="small text-muted border-top pt-1 mt-1">
+                        <div>
+                            <strong>Scheduled:</strong> @Settings.FormatDate(scheduledLocal) at @Settings.FormatTime(scheduledLocal)
+                        </div>
+                        <div>
+                            @if (item.Status == DoseStatus.Taken && takenLocal.HasValue)
+                            {
+                                <strong class="text-success">Actual Intake:</strong>
+                                <span>@Settings.FormatDate(takenLocal.Value) at @Settings.FormatTime(takenLocal.Value)</span>
+                                <span class="ms-1">(@FormatTimingDiff(scheduledLocal, takenLocal.Value))</span>
+                            }
+                            else if (item.Status == DoseStatus.Skipped)
+                            {
+                                <strong>Actual Intake:</strong> <span>Skipped by user</span>
+                            }
+                            else
+                            {
+                                <strong class="text-danger">Actual Intake:</strong> <span>Missed (not taken)</span>
+                            }
+                        </div>
+                    </div>
+                </div>
+            </div>
+        }
+
+        @if (Filtered.Count > visibleCount)
+        {
+            <button type="button" class="btn btn-outline-primary btn-sm w-100 mt-2" @onclick="() => visibleCount += 25">
+                Show more (@(Filtered.Count - visibleCount) remaining)
+            </button>
+        }
+    }
+</div>
+
+@code {
+    private List<DoseLog> historyLogs = new();
+    private List<string> distinctMedNames = new();
+
+    private string filterMedName = "";
+    private string filterStatus = "";
+    private DateTime? fromDate;
+    private DateTime? toDate;
+    private int visibleCount = 25;
+
+    private List<DoseLog> Filtered => historyLogs
+        .Where(l =>
+        {
+            if (!string.IsNullOrEmpty(filterMedName) &&
+                !l.MedicineName.Equals(filterMedName, StringComparison.OrdinalIgnoreCase))
+                return false;
+
+            if (int.TryParse(filterStatus, out int st) && (int)l.Status != st)
+                return false;
+
+            var localDate = ToLocal(l.ScheduledAt).Date;
+            if (fromDate.HasValue && localDate < fromDate.Value.Date)
+                return false;
+            if (toDate.HasValue && localDate > toDate.Value.Date)
+                return false;
+
+            return true;
+        })
+        .ToList();
+
+    private int TakenCount => Filtered.Count(l => l.Status == DoseStatus.Taken);
+    private int MissedCount => Filtered.Count(l => l.Status == DoseStatus.Missed);
+    private int SkippedCount => Filtered.Count(l => l.Status == DoseStatus.Skipped);
+    private int AdherencePercent =>
+        (TakenCount + MissedCount + SkippedCount) == 0
+            ? 100
+            : (int)Math.Round(100.0 * TakenCount / (TakenCount + MissedCount + SkippedCount));
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Auth.IsLoggedIn)
+            await Settings.LoadAsync();
+
+        await Scheduler.SyncPendingDosesAndAlarmsAsync();
+        await LoadHistoryAsync();
+    }
+
+    private async Task LoadHistoryAsync()
+    {
+        var db = await Database.GetAsync();
+        var uid = Auth.CurrentUserId;
+
+        historyLogs = (await db.Table<DoseLog>().Where(d => !d.IsDeleted).ToListAsync())
+            .Where(d => uid.HasValue && d.OwnerUserId == uid.Value)
+            .Where(d => d.Status == DoseStatus.Taken || d.Status == DoseStatus.Missed || d.Status == DoseStatus.Skipped)
+            .OrderByDescending(d => d.TakenAt ?? d.ScheduledAt)
+            .ToList();
+
+        distinctMedNames = historyLogs
+            .Select(d => d.MedicineName)
+            .Where(n => !string.IsNullOrWhiteSpace(n))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(n => n)
+            .ToList();
+    }
+
+    private void ResetPaging() => visibleCount = 25;
+
+    private void SetTodayRange()
+    {
+        fromDate = DateTime.Today;
+        toDate = DateTime.Today;
+        ResetPaging();
+    }
+
+    private void SetWeekRange()
+    {
+        fromDate = DateTime.Today.AddDays(-6);
+        toDate = DateTime.Today;
+        ResetPaging();
+    }
+
+    private void ClearFilters()
+    {
+        filterMedName = "";
+        filterStatus = "";
+        fromDate = null;
+        toDate = null;
+        ResetPaging();
+    }
+
+    private async Task DeleteSingleLog(DoseLog item)
+    {
+        bool ok = await Ui.ConfirmDeleteAsync(
+            "Delete History Entry?",
+            $"Remove this {item.Status} record for {item.MedicineName} from your mobile history? This cannot be undone.");
+        if (!ok) return;
+
+        await Scheduler.DeleteDoseLogAsync(item.Id);
+        Ui.Success($"Removed {item.MedicineName} history record.", "Deleted");
+        await LoadHistoryAsync();
+    }
+
+    private async Task DeleteFilteredLogs()
+    {
+        var toDelete = Filtered.ToList();
+        if (toDelete.Count == 0) return;
+
+        bool ok = await Ui.ConfirmDeleteAsync(
+            "Clear Filtered History?",
+            $"Are you sure you want to delete all {toDelete.Count} displayed history record(s) from your phone?",
+            "Yes, Clear History");
+        if (!ok) return;
+
+        var db = await Database.GetAsync();
+        foreach (var log in toDelete)
+        {
+            log.IsDeleted = true;
+            log.Touch();
+            await db.UpdateAsync(log);
+        }
+
+        Ui.Success($"Cleared {toDelete.Count} history record(s) from your phone.", "History Cleared");
+        await LoadHistoryAsync();
+    }
+
+    private static DateTime ToLocal(DateTime utcTicks) =>
+        DateTime.SpecifyKind(utcTicks, DateTimeKind.Utc).ToLocalTime();
+
+    private static string FormatTimingDiff(DateTime scheduled, DateTime actual)
+    {
+        var mins = (int)Math.Round((actual - scheduled).TotalMinutes);
+        if (Math.Abs(mins) <= 5) return "on time";
+        if (mins > 0) return $"{mins}m late";
+        return $"{Math.Abs(mins)}m early";
+    }
+
+    private static string GetBadgeClass(DoseStatus s) => s switch
+    {
+        DoseStatus.Taken => "bg-success",
+        DoseStatus.Missed => "bg-danger",
+        _ => "bg-secondary"
+    };
+
+    private static string GetBorderClass(DoseStatus s) => s switch
+    {
+        DoseStatus.Taken => "border-success",
+        DoseStatus.Missed => "border-danger",
+        _ => "border-secondary"
+    };
+}

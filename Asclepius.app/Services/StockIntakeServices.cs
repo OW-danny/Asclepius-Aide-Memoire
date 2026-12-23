@@ -773,4 +773,106 @@ public class StockIntakeService
             await db.UpdateAsync(med);
         }
     }
+    // 9. ARCHIVE A PRESCRIPTION (+ linked medicine names) TO WEB & OPTIONALLY REMOVE FROM PHONE
+    public async Task<string> ArchivePrescriptionToWebAsync(
+        Guid prescriptionId,
+        DateTime finishDate,
+        string userNote,
+        bool deleteFromPhone)
+    {
+        try
+        {
+            var db = await _database.GetAsync();
+            var rx = await db.FindAsync<Prescription>(prescriptionId);
+            if (rx == null) return "Prescription not found.";
+
+            var linkedMeds = await db.Table<Medicine>()
+                .Where(m => !m.IsDeleted && m.PrescriptionId == prescriptionId)
+                .ToListAsync();
+
+            var medSummary = linkedMeds.Count > 0
+                ? string.Join(", ", linkedMeds.Select(m => m.Name))
+                : "No linked meds";
+
+            var title = $"Rx: {rx.DoctorName} ({medSummary})";
+            if (title.Length > Limits.MedicineName)
+                title = title[..Limits.MedicineName];
+
+            var combinedNote = string.IsNullOrWhiteSpace(rx.Notes)
+                ? (string.IsNullOrWhiteSpace(userNote) ? "Archived prescription." : userNote.Trim())
+                : (string.IsNullOrWhiteSpace(userNote) ? $"Rx: {rx.Notes}" : $"Rx: {rx.Notes} | Note: {userNote.Trim()}");
+
+            var email = (await GetLiveUserEmailAsync()) ?? "student@gmail.com";
+            var uploadUrl = $"{GetServerBaseUrl()}/api/WebArchive/upload";
+
+            var payload = new WebArchiveUploadDto
+            {
+                ClientEmail = email,
+                MedicineName = title,
+                DateOfUse = rx.IssueDate,
+                DateFinished = finishDate,
+                Note = combinedNote
+            };
+
+            bool uploadedLive = false;
+            try
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+                var response = await http.PostAsJsonAsync(uploadUrl, payload);
+                uploadedLive = response.IsSuccessStatusCode;
+            }
+            catch
+            {
+                uploadedLive = false;
+            }
+
+            await db.RunInTransactionAsync(conn =>
+            {
+                conn.Insert(new WebArchiveOutbox
+                {
+                    ClientEmail = email,
+                    MedicineName = payload.MedicineName,
+                    DateOfUse = payload.DateOfUse,
+                    DateFinished = payload.DateFinished,
+                    Note = payload.Note,
+                    IsUploadedToServer = uploadedLive
+                });
+
+                if (deleteFromPhone)
+                {
+                    rx.IsDeleted = true;
+                    rx.Touch();
+                    conn.Update(rx);
+
+                    foreach (var m in linkedMeds)
+                    {
+                        m.PrescriptionId = null;
+                        m.Touch();
+                        conn.Update(m);
+                    }
+                }
+                else
+                {
+                    rx.IsArchived = true;
+                    rx.Touch();
+                    conn.Update(rx);
+                }
+            });
+
+            await ActivityLogger.LogAsync(
+                db,
+                deleteFromPhone ? ActivityAction.PrescriptionDeleted : ActivityAction.PrescriptionArchived,
+                "Prescription",
+                rx.Id,
+                $"Archived prescription from {rx.DoctorName} for web.");
+
+            return uploadedLive
+                ? $"Uploaded prescription from {rx.DoctorName} to Web Server!"
+                : $"Saved prescription from {rx.DoctorName} to Web Queue (tap Sync when server is online).";
+        }
+        catch (Exception ex)
+        {
+            return $"Archive error: {ex.Message}";
+        }
+    }
 }

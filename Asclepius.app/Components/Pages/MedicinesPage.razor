@@ -6,6 +6,7 @@
 @inject IAuthService Auth
 @inject UserSettingsService Settings
 @inject UiFeedbackService Ui
+@inject NavigationManager NavManager
 
 <div class="container-fluid px-2 py-3" style="max-width: 500px; overflow-x: hidden;">
 
@@ -13,7 +14,7 @@
     <div class="d-flex justify-content-between align-items-center mb-3">
         <div>
             <h3 class="fw-bold mb-0">💊 Medicines</h3>
-            <small class="text-muted">Add, edit and manage your medicines</small>
+            <small class="text-muted">Add, edit, activate & link prescriptions</small>
         </div>
         <button type="button" class="btn btn-primary btn-sm" @onclick="ToggleAddForm">
             @(showForm ? "Close" : "+ Add")
@@ -142,7 +143,7 @@
         </div>
     }
 
-    <!-- MEDICINE LIST -->
+    <!-- MEDICINE LIST (Active & Inactive) -->
     @if (meds.Count == 0)
     {
         <div class="text-center text-muted py-5">
@@ -158,7 +159,7 @@
             var cond = chronicConditions.FirstOrDefault(c => c.Id == med.ChronicConditionId);
             bool isLow = med.StockQuantity <= med.LowStockThreshold;
             bool isExpired = type != null && type.ExpireDate.Date < DateTime.Today;
-            var medRules = rules.Where(r => r.MedicineId == med.Id).OrderBy(r => r.TimeOfDay).ToList();
+            int alarmCount = ruleCounts.GetValueOrDefault(med.Id, 0);
 
             <div class="card shadow-sm border-0 mb-3 border-start border-4 @(isLow ? "border-danger" : "border-primary") @(med.IsActive ? "" : "opacity-50")">
                 <div class="card-body">
@@ -193,7 +194,7 @@
                         </div>
                     </div>
 
-                    <div class="small text-muted mb-2">
+                    <div class="small text-muted mb-3">
                         <div>
                             <strong>Stock:</strong> <span class="@(isLow ? "text-danger fw-bold" : "")">@StockText(med)</span>
                             (alert at @med.LowStockThreshold.ToString("0.##"))
@@ -215,54 +216,12 @@
                         }
                     </div>
 
-                    <div class="p-2 rounded bg-light mb-2 small">
-                        <div class="d-flex justify-content-between align-items-center mb-1">
-                            <strong>🔔 Reminders (@medRules.Count)</strong>
-                            <button type="button" class="btn btn-outline-primary btn-sm py-0 px-2" @onclick="() => ToggleReminderForm(med.Id)">
-                                @(addingReminderMedId == med.Id ? "Cancel" : "+ Add")
-                            </button>
-                        </div>
-
-                        @if (medRules.Count == 0)
-                        {
-                            <div class="text-muted">No reminders yet.</div>
-                        }
-
-                        @foreach (var r in medRules)
-                        {
-                            <div class="d-flex justify-content-between align-items-center py-1 border-top">
-                                <div class="@(r.IsEnabled ? "" : "text-muted text-decoration-line-through")">
-                                    <strong>@Settings.FormatTime(DateTime.Today.Add(r.TimeOfDay))</strong>
-                                    <span class="ms-1">@DaysText(r.DaysOfWeek)</span>
-                                </div>
-                                <div class="d-flex gap-1">
-                                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 px-2" @onclick="() => ToggleRule(r.Id)">@(r.IsEnabled ? "Pause" : "Resume")</button>
-                                    <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" @onclick="() => DeleteRule(r.Id)">🗑️</button>
-                                </div>
-                            </div>
-                        }
-
-                        @if (addingReminderMedId == med.Id)
-                        {
-                            <div class="mt-2 p-2 bg-white border border-primary rounded">
-                                <label class="form-label mb-1 fw-semibold">Time</label>
-                                <input type="time" class="form-control form-control-sm mb-2" @bind="newRuleTime" />
-                                <label class="form-label mb-1 fw-semibold">Days</label>
-                                <div class="d-flex flex-wrap gap-1 mb-2">
-                                    @for (int i = 0; i < 7; i++)
-                                    {
-                                        int bit = 1 << i;
-                                        <button type="button" class="btn btn-sm @((newRuleDays & bit) != 0 ? "btn-primary" : "btn-outline-secondary")" @onclick="() => ToggleDay(bit)">@DayNames[i]</button>
-                                    }
-                                </div>
-                                <button type="button" class="btn btn-success btn-sm w-100" @onclick="() => SaveRule(med.Id)">Save Reminder</button>
-                            </div>
-                        }
-                    </div>
-
-                    <div class="d-flex gap-2">
+                    <div class="d-flex flex-wrap gap-2">
                         <button type="button" class="btn btn-outline-primary btn-sm flex-fill" @onclick="() => StartEdit(med)">✏️ Edit</button>
-                        <button type="button" class="btn btn-outline-danger btn-sm flex-fill" @onclick="() => ConfirmDelete(med)">🗑️ Delete</button>
+                        <button type="button" class="btn btn-outline-success btn-sm flex-fill" @onclick='() => NavManager.NavigateTo($"/reminders?medicineId={med.Id}")'>
+                            🔔 @(alarmCount > 0 ? $"Alarms ({alarmCount})" : "Set Alarms") →
+                        </button>
+                        <button type="button" class="btn btn-outline-danger btn-sm" @onclick="() => ConfirmDelete(med)">🗑️</button>
                     </div>
                 </div>
             </div>
@@ -275,7 +234,7 @@
     private List<MedicineType> types = new();
     private List<Prescription> prescriptions = new();
     private List<ChronicCondition> chronicConditions = new();
-    private List<Reminder> rules = new();
+    private Dictionary<Guid, int> ruleCounts = new();
 
     private bool showForm = false;
     private Guid? editingId;
@@ -293,11 +252,6 @@
     private string fInstructions = "";
     private bool fIsChronic = false;
     private string fChronicId = "";
-
-    private Guid? addingReminderMedId;
-    private TimeOnly newRuleTime = new(8, 0);
-    private int newRuleDays = 127;
-    private static readonly string[] DayNames = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
 
     protected override async Task OnInitializedAsync()
     {
@@ -326,8 +280,10 @@
             .OrderBy(c => c.ConditionName).ToList();
 
         var medIds = meds.Select(m => m.Id).ToHashSet();
-        rules = (await db.Table<Reminder>().Where(r => !r.IsDeleted).ToListAsync())
-            .Where(r => medIds.Contains(r.MedicineId)).ToList();
+        ruleCounts = (await db.Table<Reminder>().Where(r => !r.IsDeleted && r.IsEnabled).ToListAsync())
+            .Where(r => medIds.Contains(r.MedicineId))
+            .GroupBy(r => r.MedicineId)
+            .ToDictionary(g => g.Key, g => g.Count());
     }
 
     private void ToggleAddForm()
@@ -619,94 +575,6 @@
         await Scheduler.SyncPendingDosesAndAlarmsAsync();
         Ui.Success($"{m.Name} has been deleted.", "Medicine Deleted");
         await LoadAll();
-    }
-
-    private void ToggleReminderForm(Guid medicineId)
-    {
-        if (addingReminderMedId == medicineId)
-        {
-            addingReminderMedId = null;
-            return;
-        }
-        addingReminderMedId = medicineId;
-        newRuleTime = new TimeOnly(8, 0);
-        newRuleDays = 127;
-    }
-
-    private void ToggleDay(int bit) => newRuleDays ^= bit;
-
-    private async Task SaveRule(Guid medicineId)
-    {
-        if (newRuleDays == 0)
-        {
-            Ui.Warning("Please pick at least one day of the week.", "No Days Selected");
-            return;
-        }
-
-        await Scheduler.AddReminderAsync(medicineId, newRuleTime.ToTimeSpan(), newRuleDays);
-        addingReminderMedId = null;
-        Ui.Success($"Reminder scheduled for {Settings.FormatTime(DateTime.Today.Add(newRuleTime.ToTimeSpan()))}.", "Reminder Saved");
-        await LoadAll();
-    }
-
-    private async Task ToggleRule(Guid reminderId)
-    {
-        var db = await Database.GetAsync();
-        var rule = await db.FindAsync<Reminder>(reminderId);
-        if (rule == null) return;
-
-        rule.IsEnabled = !rule.IsEnabled;
-        rule.Touch();
-        await db.UpdateAsync(rule);
-
-        await ActivityLogger.LogAsync(db, ActivityAction.ReminderChanged, "Reminder", rule.Id,
-            $"Reminder {(rule.IsEnabled ? "resumed" : "paused")}.");
-
-        await Scheduler.SyncPendingDosesAndAlarmsAsync();
-        await LoadAll();
-    }
-
-    private async Task DeleteRule(Guid reminderId)
-    {
-        bool ok = await Ui.ConfirmDeleteAsync(
-            "Delete This Reminder?",
-            "This reminder and its upcoming pending alerts will be removed. Continue?");
-        if (!ok) return;
-
-        var db = await Database.GetAsync();
-        var rule = await db.FindAsync<Reminder>(reminderId);
-        if (rule == null) return;
-
-        rule.IsDeleted = true;
-        rule.IsEnabled = false;
-        rule.Touch();
-        await db.UpdateAsync(rule);
-
-        var upcoming = (await db.Table<DoseLog>().Where(d => !d.IsDeleted && d.ReminderId == reminderId).ToListAsync())
-            .Where(d => d.Status == DoseStatus.Pending || d.Status == DoseStatus.Snoozed);
-        foreach (var d in upcoming)
-        {
-            d.IsDeleted = true;
-            d.Touch();
-            await db.UpdateAsync(d);
-        }
-
-        await ActivityLogger.LogAsync(db, ActivityAction.ReminderDeleted, "Reminder", rule.Id, "Reminder deleted.");
-
-        await Scheduler.SyncPendingDosesAndAlarmsAsync();
-        Ui.Success("Reminder removed.", "Reminder Deleted");
-        await LoadAll();
-    }
-
-    private static string DaysText(int mask)
-    {
-        if (mask == 127) return "Every day";
-        if (mask == 31) return "Mon–Fri";
-
-        var days = new List<string>();
-        for (int i = 0; i < 7; i++)
-            if ((mask & (1 << i)) != 0) days.Add(DayNames[i]);
-        return string.Join(", ", days);
     }
 
     private MedicineType? GetType(Medicine m) => types.FirstOrDefault(t => t.MId == m.MedicineTypeId);

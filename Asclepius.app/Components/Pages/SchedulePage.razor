@@ -5,19 +5,81 @@
 @inject DoseSchedulerService Scheduler
 @inject IAuthService Auth
 @inject UserSettingsService Settings
+@inject UiFeedbackService Ui
+@inject NavigationManager NavManager
 
 <div class="container-fluid px-2 py-3" style="max-width: 500px; overflow-x: hidden;">
 
-    <!-- TITLE -->
-    <div class="mb-3">
-        <h3 class="fw-bold mb-0">📅 Schedule</h3>
-        <small class="text-muted">Doses and reminders by day or week</small>
+    <!-- TITLE + QUICK PLAN BUTTON -->
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h3 class="fw-bold mb-0">📅 Schedule</h3>
+            <small class="text-muted">Plan & view doses by day, week, or month</small>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" @onclick="() => showQuickPlan = !showQuickPlan">
+            @(showQuickPlan ? "Close" : "+ Plan")
+        </button>
     </div>
 
-    <!-- DAILY / WEEKLY SWITCH -->
+    <!-- QUICK PLAN REMINDER PANEL -->
+    @if (showQuickPlan)
+    {
+        <div class="card shadow-sm border-0 mb-3 bg-light">
+            <div class="card-body">
+                <h6 class="fw-bold mb-2">🗓️ Plan Reminder on Schedule</h6>
+
+                @if (!meds.Any(m => m.IsActive))
+                {
+                    <div class="small text-muted">
+                        No active medicines yet. <a href="medicines">Add one in Medicines</a> first.
+                    </div>
+                }
+                else
+                {
+                    <div class="row g-2 mb-2">
+                        <div class="col-7">
+                            <label class="form-label small fw-semibold mb-1">Medicine</label>
+                            <select class="form-select form-select-sm" @bind="planMedId">
+                                <option value="">-- Pick Medicine --</option>
+                                @foreach (var m in meds.Where(m => m.IsActive))
+                                {
+                                    <option value="@m.Id">@m.Name (@(m.IsChronic ? "∞" : $"{m.DurationDays}d"))</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="col-5">
+                            <label class="form-label small fw-semibold mb-1">Time</label>
+                            <input type="time" class="form-control form-control-sm" @bind="planTime" />
+                        </div>
+                    </div>
+
+                    <div class="mb-2">
+                        <label class="form-label small fw-semibold mb-1">Repeat Pattern</label>
+                        <select class="form-select form-select-sm" @bind="planRepeatMode">
+                            <option value="everyday">Every day (whole month / duration)</option>
+                            <option value="thisday">Only on @selectedDate.ToString("dddd")s</option>
+                            <option value="weekdays">Weekdays only (Mon–Fri)</option>
+                        </select>
+                    </div>
+
+                    <div class="d-flex gap-2">
+                        <button type="button" class="btn btn-success btn-sm flex-fill" @onclick="SaveQuickPlan">
+                            ✓ Save to Schedule
+                        </button>
+                        <button type="button" class="btn btn-outline-primary btn-sm" @onclick='() => NavManager.NavigateTo("/reminders")'>
+                            Full Generator →
+                        </button>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+
+    <!-- DAILY / WEEKLY / MONTHLY SWITCH -->
     <div class="btn-group w-100 mb-2">
-        <button type="button" class="btn btn-sm @(isWeekly ? "btn-outline-primary" : "btn-primary")" @onclick="() => isWeekly = false">Daily</button>
-        <button type="button" class="btn btn-sm @(isWeekly ? "btn-primary" : "btn-outline-primary")" @onclick="() => isWeekly = true">Weekly</button>
+        <button type="button" class="btn btn-sm @(mode == ViewMode.Daily ? "btn-primary" : "btn-outline-primary")" @onclick="() => mode = ViewMode.Daily">Daily</button>
+        <button type="button" class="btn btn-sm @(mode == ViewMode.Weekly ? "btn-primary" : "btn-outline-primary")" @onclick="() => mode = ViewMode.Weekly">Weekly</button>
+        <button type="button" class="btn btn-sm @(mode == ViewMode.Monthly ? "btn-primary" : "btn-outline-primary")" @onclick="() => mode = ViewMode.Monthly">Monthly</button>
     </div>
 
     <!-- DATE NAVIGATION -->
@@ -37,7 +99,7 @@
         }
     </select>
 
-    @if (!isWeekly)
+    @if (mode == ViewMode.Daily)
     {
         <!-- ================= DAILY VIEW ================= -->
         var items = GetItems(selectedDate);
@@ -68,7 +130,7 @@
             }
         }
     }
-    else
+    else if (mode == ViewMode.Weekly)
     {
         <!-- ================= WEEKLY VIEW ================= -->
         @foreach (var day in WeekDays)
@@ -99,13 +161,136 @@
             </div>
         }
     }
+    else
+    {
+        <!-- ================= MONTHLY CALENDAR VIEW (UP TO WHOLE MONTH) ================= -->
+        var firstOfMonth = new DateTime(selectedDate.Year, selectedDate.Month, 1);
+        int daysInMonth = DateTime.DaysInMonth(selectedDate.Year, selectedDate.Month);
+        int leadingBlanks = ((int)firstOfMonth.DayOfWeek + 6) % 7; // Monday = 0 .. Sunday = 6
+
+        <div class="card shadow-sm border-0 mb-3">
+            <div class="card-body p-2">
+                <div class="d-flex justify-content-between align-items-center px-1 mb-2">
+                    <h6 class="fw-bold mb-0">@firstOfMonth.ToString("MMMM yyyy")</h6>
+                    <small class="text-muted">Tap a day to view</small>
+                </div>
+
+                <!-- Weekday Headers -->
+                <div class="cal-grid text-center small fw-bold text-muted mb-1" style="font-size: 11px;">
+                    <div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div><div>Sun</div>
+                </div>
+
+                <!-- Calendar Cells -->
+                <div class="cal-grid">
+                    @for (int b = 0; b < leadingBlanks; b++)
+                    {
+                        <div></div>
+                    }
+
+                    @for (int d = 1; d <= daysInMonth; d++)
+                    {
+                        var cellDate = new DateTime(selectedDate.Year, selectedDate.Month, d);
+                        var dayItems = GetItems(cellDate);
+                        bool isSelected = cellDate.Date == selectedDate.Date;
+                        bool isToday = cellDate.Date == DateTime.Today;
+
+                        string dotClass = "bg-primary";
+                        if (dayItems.Any(i => i.Status == DoseStatus.Missed))
+                            dotClass = "bg-danger";
+                        else if (dayItems.Count > 0 && dayItems.All(i => i.Status == DoseStatus.Taken))
+                            dotClass = "bg-success";
+
+                        <button type="button"
+                                class="cal-cell @(isSelected ? "selected" : "") @(isToday ? "today" : "")"
+                                @onclick="() => selectedDate = cellDate">
+                            <span style="font-size: 12px;">@d</span>
+                            @if (dayItems.Count > 0)
+                            {
+                                <span class="badge @dotClass" style="font-size: 9px; padding: 2px 5px !important;">
+                                    @dayItems.Count
+                                </span>
+                            }
+                        </button>
+                    }
+                </div>
+            </div>
+        </div>
+
+        <!-- SELECTED DAY BREAKDOWN BELOW MONTHLY CALENDAR -->
+        var selectedItems = GetItems(selectedDate);
+        <div class="d-flex justify-content-between align-items-center mb-2">
+            <h6 class="fw-bold text-uppercase text-muted small mb-0">
+                @selectedDate.ToString("ddd"), @Settings.FormatDate(selectedDate) (@selectedItems.Count)
+            </h6>
+            <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" @onclick="() => mode = ViewMode.Daily">
+                Open Day View →
+            </button>
+        </div>
+
+        @if (selectedItems.Count == 0)
+        {
+            <div class="card shadow-sm border-0">
+                <div class="card-body text-center text-muted small py-3">
+                    Nothing scheduled for @Settings.FormatDate(selectedDate).
+                </div>
+            </div>
+        }
+        else
+        {
+            @foreach (var it in selectedItems)
+            {
+                <div class="card shadow-sm border-0 mb-2">
+                    <div class="card-body py-2 px-3 d-flex justify-content-between align-items-center">
+                        <div>
+                            <strong class="d-block">@it.Name</strong>
+                            <small class="text-muted">@Settings.FormatTime(it.Time) @(string.IsNullOrEmpty(it.Dosage) ? "" : "• " + it.Dosage)</small>
+                        </div>
+                        <span class="badge @BadgeClass(it.Status)">@StatusText(it.Status)</span>
+                    </div>
+                </div>
+            }
+        }
+    }
 
     <div class="small text-muted mt-3">
-        <span class="badge bg-light text-dark border">Planned</span> = a reminder time that has no dose record yet.
+        <span class="badge bg-light text-dark border">Planned</span> = upcoming reminder times projected across the month.
     </div>
 </div>
 
+<style>
+    .cal-grid {
+        display: grid;
+        grid-template-columns: repeat(7, 1fr);
+        gap: 4px;
+    }
+
+    .cal-cell {
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        background: #ffffff;
+        padding: 5px 2px;
+        min-height: 50px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: space-between;
+        cursor: pointer;
+    }
+
+        .cal-cell.selected {
+            border: 2px solid #0284c7;
+            background: #e0f2fe;
+        }
+
+        .cal-cell.today {
+            font-weight: 800;
+            color: #0284c7;
+        }
+</style>
+
 @code {
+    private enum ViewMode { Daily, Weekly, Monthly }
+
     private class ScheduleItem
     {
         public DateTime Time { get; set; }
@@ -118,15 +303,25 @@
     private List<Reminder> rules = new();
     private List<Medicine> meds = new();
 
-    private bool isWeekly = false;
+    private ViewMode mode = ViewMode.Daily;
     private DateTime selectedDate = DateTime.Today;
     private string filterMedId = "";
+
+    private bool showQuickPlan = false;
+    private string planMedId = "";
+    private TimeOnly planTime = new(8, 0);
+    private string planRepeatMode = "everyday";
 
     protected override async Task OnInitializedAsync()
     {
         if (Auth.IsLoggedIn)
             await Settings.LoadAsync();
 
+        await LoadDataAsync();
+    }
+
+    private async Task LoadDataAsync()
+    {
         await Scheduler.SyncPendingDosesAndAlarmsAsync();
         var db = await Database.GetAsync();
         var uid = Auth.CurrentUserId;
@@ -145,6 +340,28 @@
             .ToList();
     }
 
+    private async Task SaveQuickPlan()
+    {
+        if (!Guid.TryParse(planMedId, out var medId))
+        {
+            Ui.Warning("Please pick a medicine first.", "Select Medicine");
+            return;
+        }
+
+        int bitmask = planRepeatMode switch
+        {
+            "thisday" => 1 << (((int)selectedDate.DayOfWeek + 6) % 7),
+            "weekdays" => 31,
+            _ => 127
+        };
+
+        await Scheduler.AddReminderAsync(medId, planTime.ToTimeSpan(), bitmask);
+        showQuickPlan = false;
+        mode = ViewMode.Monthly;
+        Ui.Success($"Reminder planned at {Settings.FormatTime(DateTime.Today.Add(planTime.ToTimeSpan()))}!", "Schedule Updated");
+        await LoadDataAsync();
+    }
+
     private IEnumerable<DateTime> WeekDays
     {
         get
@@ -154,15 +371,22 @@
         }
     }
 
-    private void Shift(int direction) =>
-        selectedDate = selectedDate.AddDays(direction * (isWeekly ? 7 : 1));
+    private void Shift(int direction)
+    {
+        selectedDate = mode switch
+        {
+            ViewMode.Monthly => selectedDate.AddMonths(direction),
+            ViewMode.Weekly => selectedDate.AddDays(direction * 7),
+            _ => selectedDate.AddDays(direction)
+        };
+    }
 
     private void GoToday() => selectedDate = DateTime.Today;
 
     private void OpenDay(DateTime day)
     {
         selectedDate = day;
-        isWeekly = false;
+        mode = ViewMode.Daily;
     }
 
     private List<ScheduleItem> GetItems(DateTime day)

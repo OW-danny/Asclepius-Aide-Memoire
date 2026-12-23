@@ -3,6 +3,7 @@
 @using Asclepius.App.Services
 @using Microsoft.Maui.Storage
 @inject AppDatabase Database
+@inject StockIntakeService StockService
 @inject IAuthService Auth
 @inject UserSettingsService Settings
 @inject UiFeedbackService Ui
@@ -13,7 +14,7 @@
     <div class="d-flex justify-content-between align-items-center mb-3">
         <div>
             <h3 class="fw-bold mb-0">📋 Prescriptions</h3>
-            <small class="text-muted">Doctors' prescriptions and their medicines</small>
+            <small class="text-muted">Manage, archive to web & sync prescriptions</small>
         </div>
         <button type="button" class="btn btn-primary btn-sm" @onclick="ToggleForm">
             @(showForm ? "Close" : "+ Add")
@@ -123,14 +124,93 @@
                         }
                     </div>
 
-                    <div class="d-flex gap-2">
+                    <div class="d-flex flex-wrap gap-2">
                         <button type="button" class="btn btn-outline-primary btn-sm flex-fill" @onclick="() => StartEdit(rx)">✏️ Edit</button>
-                        <button type="button" class="btn btn-outline-secondary btn-sm flex-fill" @onclick="() => ToggleArchive(rx.Id)">
-                            @(rx.IsArchived ? "📤 Unarchive" : "📥 Archive")
-                        </button>
-                        <button type="button" class="btn btn-outline-danger btn-sm flex-fill" @onclick="() => ConfirmDelete(rx, linked.Count)">🗑️ Delete</button>
+                        @if (rx.IsArchived)
+                        {
+                            <button type="button" class="btn btn-outline-secondary btn-sm flex-fill" @onclick="() => UnarchivePrescription(rx.Id)">
+                                📤 Restore
+                            </button>
+                        }
+                        else
+                        {
+                            <button type="button" class="btn btn-outline-success btn-sm flex-fill" @onclick="() => ToggleArchiveBox(rx)">
+                                @(archivingRxId == rx.Id ? "Cancel" : "☁️ Archive to Web")
+                            </button>
+                        }
+                        <button type="button" class="btn btn-outline-danger btn-sm" @onclick="() => ConfirmDelete(rx, linked.Count)">🗑️</button>
                     </div>
+
+                    <!-- ARCHIVE TO WEB PANEL -->
+                    @if (archivingRxId == rx.Id)
+                    {
+                        <div class="mt-3 p-2 bg-white border border-success rounded small">
+                            <div class="fw-bold text-success mb-1">☁️ Send Prescription to Web Archive</div>
+                            <div class="mb-2">
+                                <label class="form-label mb-1">Finish Date</label>
+                                <input type="date" class="form-control form-control-sm" @bind="archiveFinishDate" />
+                            </div>
+                            <div class="mb-2">
+                                <label class="form-label mb-1">Additional Outcome Note (optional)</label>
+                                <textarea class="form-control form-control-sm" rows="2" @bind="archiveNote" placeholder="e.g. Treatment completed smoothly"></textarea>
+                            </div>
+                            <div class="form-check mb-2">
+                                <input class="form-check-input" type="checkbox" id="rxDelPhone_@rx.Id" @bind="archiveDeleteFromPhone" />
+                                <label class="form-check-label" for="rxDelPhone_@rx.Id">
+                                    Delete prescription from phone after archiving
+                                </label>
+                            </div>
+                            <button type="button" class="btn btn-success btn-sm w-100" @onclick="() => ConfirmArchiveToWeb(rx)">
+                                @(archiveDeleteFromPhone ? "☁️ Archive to Web & Delete from Phone" : "☁️ Archive & Send to Web")
+                            </button>
+                        </div>
+                    }
                 </div>
+            </div>
+        }
+    }
+
+    <!-- WEB ARCHIVE QUEUE & DELETE OPTIONS -->
+    @if (webQueue.Count > 0)
+    {
+        <hr class="my-3" />
+        <button type="button" class="btn btn-primary btn-sm w-100" @onclick="SendAllToWeb">
+            ☁️ Sync Archive to Web Server (@webQueue.Count)
+        </button>
+
+        <button type="button" class="btn btn-outline-secondary btn-sm w-100 mt-2" @onclick="() => showWebQueue = !showWebQueue">
+            @(showWebQueue ? "▲ Hide" : "▼ View") Web Archive History on Phone (@webQueue.Count)
+        </button>
+
+        @if (showWebQueue)
+        {
+            int uploadedCount = webQueue.Count(w => w.IsUploadedToServer);
+            @if (uploadedCount > 0)
+            {
+                <button type="button" class="btn btn-outline-danger btn-sm w-100 mt-2" @onclick="HandleClearUploadedArchive">
+                    🧹 Delete Uploaded History from Phone (@uploadedCount)
+                </button>
+            }
+
+            <div class="mt-2">
+                @foreach (var w in webQueue)
+                {
+                    <div class="card shadow-sm border-0 mb-2">
+                        <div class="card-body py-2 px-3 small">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <strong>@w.MedicineName</strong>
+                                <div class="d-flex align-items-center gap-2">
+                                    <span class="badge @(w.IsUploadedToServer ? "bg-success" : "bg-secondary")">
+                                        @(w.IsUploadedToServer ? "Uploaded" : "Queued for Web")
+                                    </span>
+                                    <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" @onclick="() => HandleDeleteArchiveItem(w)">🗑️</button>
+                                </div>
+                            </div>
+                            <div class="text-muted">Used: @w.DateOfUse.ToString("yyyy-MM-dd") → Finished: @w.DateFinished.ToString("yyyy-MM-dd")</div>
+                            <div class="mt-1"><strong>Note:</strong> @w.Note</div>
+                        </div>
+                    </div>
+                }
             </div>
         }
     }
@@ -139,7 +219,9 @@
 @code {
     private List<Prescription> prescriptions = new();
     private List<Medicine> meds = new();
+    private List<WebArchiveOutbox> webQueue = new();
     private bool showArchived = false;
+    private bool showWebQueue = false;
 
     private bool showForm = false;
     private Guid? editingId;
@@ -147,6 +229,11 @@
     private DateTime fIssue = DateTime.Today;
     private string fNotes = "";
     private string fAttachment = "";
+
+    private Guid? archivingRxId;
+    private DateTime archiveFinishDate = DateTime.Today;
+    private string archiveNote = "";
+    private bool archiveDeleteFromPhone = false;
 
     private List<Prescription> VisiblePrescriptions =>
         prescriptions.Where(p => showArchived || !p.IsArchived).ToList();
@@ -172,6 +259,8 @@
         meds = (await db.Table<Medicine>().Where(m => !m.IsDeleted).ToListAsync())
             .Where(m => uid.HasValue && m.OwnerUserId == uid.Value)
             .ToList();
+
+        webQueue = await StockService.GetWebArchiveQueueAsync();
     }
 
     private void ToggleForm()
@@ -272,22 +361,53 @@
         await LoadAll();
     }
 
-    private async Task ToggleArchive(Guid prescriptionId)
+    private void ToggleArchiveBox(Prescription rx)
+    {
+        if (archivingRxId == rx.Id)
+            archivingRxId = null;
+        else
+        {
+            archivingRxId = rx.Id;
+            archiveFinishDate = DateTime.Today;
+            archiveNote = "";
+            archiveDeleteFromPhone = false;
+        }
+    }
+
+    private async Task ConfirmArchiveToWeb(Prescription rx)
+    {
+        if (archiveDeleteFromPhone)
+        {
+            bool ok = await Ui.ConfirmDeleteAsync(
+                $"Archive & Delete {rx.DoctorName}?",
+                "This will save the prescription to your Web Archive and remove it from your phone. Linked medicines stay intact. Continue?",
+                "Yes, Archive & Delete");
+            if (!ok) return;
+        }
+
+        var msg = await StockService.ArchivePrescriptionToWebAsync(
+            rx.Id, archiveFinishDate, archiveNote, archiveDeleteFromPhone);
+
+        archivingRxId = null;
+        showWebQueue = true;
+        Ui.Success(msg, "Prescription Archived", 6);
+        await LoadAll();
+    }
+
+    private async Task UnarchivePrescription(Guid prescriptionId)
     {
         var db = await Database.GetAsync();
         var rx = await db.FindAsync<Prescription>(prescriptionId);
         if (rx == null) return;
 
-        rx.IsArchived = !rx.IsArchived;
+        rx.IsArchived = false;
         rx.Touch();
         await db.UpdateAsync(rx);
 
-        await ActivityLogger.LogAsync(db,
-            rx.IsArchived ? ActivityAction.PrescriptionArchived : ActivityAction.PrescriptionEdited,
-            "Prescription", rx.Id,
-            rx.IsArchived ? $"Archived prescription from {rx.DoctorName}." : $"Restored prescription from {rx.DoctorName}.");
+        await ActivityLogger.LogAsync(db, ActivityAction.PrescriptionEdited, "Prescription", rx.Id,
+            $"Restored prescription from {rx.DoctorName}.");
 
-        Ui.Info(rx.IsArchived ? "Prescription moved to archive." : "Prescription restored.", "Archive Updated");
+        Ui.Info("Prescription restored to active list.", "Restored");
         await LoadAll();
     }
 
@@ -325,6 +445,42 @@
             $"Deleted prescription from {rx.DoctorName}.");
 
         Ui.Success($"Deleted prescription from {rx.DoctorName}.", "Deleted");
+        await LoadAll();
+    }
+
+    private async Task SendAllToWeb()
+    {
+        var res = await StockService.SyncWebArchiveQueueAsync(forceResendAll: true);
+        if (res.SentCount > 0) Ui.Success(res.Message, "Synced to Web");
+        else Ui.Warning(res.Message, "Sync Status");
+        await LoadAll();
+    }
+
+    private async Task HandleDeleteArchiveItem(WebArchiveOutbox item)
+    {
+        string warning = item.IsUploadedToServer
+            ? $"'{item.MedicineName}' is already backed up on the Web Server. Remove it from your phone?"
+            : $"WARNING: '{item.MedicineName}' has NOT been uploaded to the Web Server yet! Deleting it now will lose this record permanently. Continue?";
+
+        bool ok = await Ui.ConfirmDeleteAsync("Delete Archive Entry?", warning);
+        if (!ok) return;
+
+        await StockService.DeleteWebArchiveItemAsync(item.Id);
+        Ui.Success($"Removed '{item.MedicineName}' from your phone.", "Deleted");
+        await LoadAll();
+    }
+
+    private async Task HandleClearUploadedArchive()
+    {
+        int count = webQueue.Count(w => w.IsUploadedToServer);
+        bool ok = await Ui.ConfirmDeleteAsync(
+            "Clear Uploaded History?",
+            $"Remove all {count} uploaded record(s) from your phone? They remain safely stored on the Web Portal.",
+            "Yes, Clear from Phone");
+        if (!ok) return;
+
+        int removed = await StockService.ClearUploadedWebArchiveAsync();
+        Ui.Success($"Cleared {removed} uploaded record(s) from your phone!", "Phone History Cleaned");
         await LoadAll();
     }
 }

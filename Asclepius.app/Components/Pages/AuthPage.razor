@@ -1,36 +1,15 @@
 ﻿@page "/"
+@implements IDisposable
 @using Asclepius.App.Models
 @using Asclepius.App.Services
 @inject IAuthService AuthService
 @inject NavigationManager NavManager
 
+
 @if (AuthService.IsLoggedIn)
 {
-    <div class="auth-container text-center">
-        <div class="app-logo">✅</div>
-        <h3>Welcome, @AuthService.CurrentUsername!</h3>
-        <p class="subtitle mb-4">You are securely logged in offline.</p>
-
-        @if (showUnsyncedWarning)
-        {
-            <div class="alert alert-warning">
-                <strong>Warning:</strong> You have unsynced changes on this device. Are you sure you want to log out?
-                <div class="mt-2 d-flex gap-2 justify-content-center">
-                    <button class="btn btn-danger btn-sm" @onclick="ConfirmLogout">Yes, Log Out</button>
-                    <button class="btn btn-secondary btn-sm" @onclick="() => showUnsyncedWarning = false">Cancel</button>
-                </div>
-            </div>
-        }
-        else
-        {
-            <button class="submit-btn primary mb-2" @onclick='() => NavManager.NavigateTo("/home")'>
-                Go to Home / Dashboard
-            </button>
-            <button class="submit-btn danger" @onclick="TryLogout">
-                Log Out
-            </button>
-        }
-    </div>
+    <div class="text-center py-5 text-muted">Loading your dashboard...</div>
+}
 }
 else
 {
@@ -326,6 +305,11 @@ else
 
         isSuccess = res.IsSuccess;
         feedbackMessage = res.Message;
+
+        if (res.IsSuccess)
+        {
+            NavManager.NavigateTo("/home", replace: true);
+        }
     }
 
     private async Task HandleRegister()
@@ -400,5 +384,23 @@ else
         await AuthService.LogoutAsync();
         feedbackMessage = "You have been logged out.";
         isSuccess = true;
+    }
+    protected override async Task OnInitializedAsync()
+    {
+        AuthService.OnAuthStateChanged += OnAuthChanged;
+        await AuthService.InitializeAsync();
+        if (AuthService.IsLoggedIn)
+            NavManager.NavigateTo("/home", replace: true);
+    }
+
+    private void OnAuthChanged()
+    {
+        if (AuthService.IsLoggedIn)
+            _ = InvokeAsync(() => NavManager.NavigateTo("/home", replace: true));
+    }
+
+    public void Dispose()
+    {
+        AuthService.OnAuthStateChanged -= OnAuthChanged;
     }
 }
