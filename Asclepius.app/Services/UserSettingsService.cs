@@ -32,6 +32,7 @@ public class UserSettingsService
     }
 
     public async Task<UserProfileAndSettings> LoadAsync()
+
     {
         var db = await _database.GetAsync();
         Current = (await db.FindAsync<UserSettings>(1)) ?? new UserSettings { Id = 1 };
@@ -40,9 +41,11 @@ public class UserSettingsService
             ? await db.FindAsync<LocalAccount>(_auth.CurrentUserId.Value)
             : null;
 
-        var display = !string.IsNullOrWhiteSpace(Current.DisplayName)
-            ? Current.DisplayName
-            : (account?.DisplayName ?? account?.Username ?? _auth.CurrentUsername ?? "Guest");
+        var display = !string.IsNullOrWhiteSpace(account?.DisplayName)
+    ? account.DisplayName
+    : (account?.Username ?? _auth.CurrentUsername ?? "Guest");
+
+        ActiveDisplayName = display;
 
         return new UserProfileAndSettings
         {
@@ -56,6 +59,7 @@ public class UserSettingsService
             DateFormat = string.IsNullOrWhiteSpace(Current.DateFormat) ? "dd/MM/yyyy" : Current.DateFormat
         };
     }
+    public string ActiveDisplayName { get; private set; } = "";
 
     public async Task<(bool Ok, string Message)> SaveProfileAndPreferencesAsync(UserProfileAndSettings model)
     {
@@ -102,6 +106,7 @@ public class UserSettingsService
 
         // Apply notification toggle immediately
         await _notifications.RefreshUpcomingAlarmsAsync();
+        ActiveDisplayName = model.DisplayName.Trim();
 
         OnSettingsChanged?.Invoke();
         return (true, "Your profile and preferences have been saved!");

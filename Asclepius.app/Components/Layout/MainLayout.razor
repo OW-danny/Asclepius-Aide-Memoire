@@ -52,6 +52,12 @@
         {
             await SettingsService.LoadAsync();
         }
+        if (!AuthService.IsLoggedIn && !NavManager.Uri.TrimEnd('/').EndsWith("localhost", StringComparison.OrdinalIgnoreCase))
+        {
+            var relative = NavManager.ToBaseRelativePath(NavManager.Uri);
+            if (!string.IsNullOrEmpty(relative))
+                NavManager.NavigateTo("/", replace: true);
+        }
     }
 
     private void HandleRefresh()
@@ -66,8 +72,8 @@
 
     private string GetDisplayLabel()
     {
-        return !string.IsNullOrWhiteSpace(SettingsService.Current.DisplayName)
-            ? SettingsService.Current.DisplayName
+        return !string.IsNullOrWhiteSpace(SettingsService.ActiveDisplayName)
+            ? SettingsService.ActiveDisplayName
             : (AuthService.CurrentUsername ?? "Profile");
     }
 

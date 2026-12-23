@@ -86,6 +86,7 @@ public class LocalAuthService : IAuthService
 
     public async Task InitializeAsync()
     {
+        if (IsLoggedIn) return;
         var savedId = await SecureStorage.Default.GetAsync(UserIdKey);
         var savedName = await SecureStorage.Default.GetAsync(UsernameKey);
         var savedEmail = await SecureStorage.Default.GetAsync(EmailKey);
@@ -153,6 +154,8 @@ public class LocalAuthService : IAuthService
     public async Task<AuthResponseDto> LoginAsync(LoginDto dto)
     {
         var db = await GetDbAsync();
+        if (string.IsNullOrWhiteSpace(dto.UsernameOrEmail) || string.IsNullOrWhiteSpace(dto.Password))
+            return new AuthResponseDto { IsSuccess = false, Message = "Both username/email and password are required." };
         var accounts = await db.Table<LocalAccount>().ToListAsync();
 
         var input = dto.UsernameOrEmail.Trim();
@@ -347,6 +350,11 @@ public class LocalAuthService : IAuthService
         SecureStorage.Default.Remove(UsernameKey);
         SecureStorage.Default.Remove(RoleKey);
         SecureStorage.Default.Remove(EmailKey);
+        SecureStorage.Default.Remove(UserIdKey);
+        SecureStorage.Default.Remove(UsernameKey);
+        SecureStorage.Default.Remove(RoleKey);
+        SecureStorage.Default.Remove(EmailKey);
+        SecureStorage.Default.RemoveAll();
 
         CurrentUserId = null;
         CurrentUsername = null;

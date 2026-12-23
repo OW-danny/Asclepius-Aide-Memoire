@@ -5,6 +5,7 @@
 @inject AppDatabase Database
 @inject IAuthService Auth
 @inject UserSettingsService Settings
+@inject UiFeedbackService Ui
 
 <div class="container-fluid px-2 py-3" style="max-width: 500px; overflow-x: hidden;">
 
@@ -38,12 +39,20 @@
 
             <div class="d-flex justify-content-between align-items-center">
                 <small class="text-muted">@Filtered.Count entr@(Filtered.Count == 1 ? "y" : "ies")</small>
-                @if (!string.IsNullOrEmpty(filterAction) || fromDate.HasValue || toDate.HasValue)
-                {
-                    <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" @onclick="ClearFilters">
-                        Clear filters
-                    </button>
-                }
+                <div class="d-flex align-items-center gap-3">
+                    @if (!string.IsNullOrEmpty(filterAction) || fromDate.HasValue || toDate.HasValue)
+                    {
+                        <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none" @onclick="ClearFilters">
+                            Clear filters
+                        </button>
+                    }
+                    @if (Filtered.Count > 0)
+                    {
+                        <button type="button" class="btn btn-link btn-sm text-danger p-0 text-decoration-none" @onclick="DeleteFilteredEntries">
+                            🗑️ Clear shown (@Filtered.Count)
+                        </button>
+                    }
+                </div>
             </div>
         </div>
     </div>
@@ -68,9 +77,17 @@
                         <span class="badge @GetActionBadge(item.Action)">
                             @GetActionIcon(item.Action) @Pretty(item.Action)
                         </span>
-                        <small class="text-muted">
-                            @Settings.FormatDate(localDt) • @Settings.FormatTime(localDt)
-                        </small>
+                        <div class="d-flex align-items-center gap-2">
+                            <small class="text-muted">
+                                @Settings.FormatDate(localDt) • @Settings.FormatTime(localDt)
+                            </small>
+                            <button type="button"
+                                    class="btn btn-outline-danger btn-sm py-0 px-2"
+                                    title="Delete entry"
+                                    @onclick="() => DeleteSingleEntry(item)">
+                                🗑️
+                            </button>
+                        </div>
                     </div>
                     <div class="small">@item.Description</div>
                 </div>
@@ -114,6 +131,11 @@
         if (Auth.IsLoggedIn)
             await Settings.LoadAsync();
 
+        await LoadLogsAsync();
+    }
+
+    private async Task LoadLogsAsync()
+    {
         var db = await Database.GetAsync();
         var uid = Auth.CurrentUserId;
 
@@ -131,6 +153,45 @@
         fromDate = null;
         toDate = null;
         visibleCount = 20;
+    }
+
+    private async Task DeleteSingleEntry(ActivityLog item)
+    {
+        bool ok = await Ui.ConfirmDeleteAsync(
+            "Delete Activity Log Entry?",
+            $"Are you sure you want to delete this '{Pretty(item.Action)}' record? This cannot be undone.");
+        if (!ok) return;
+
+        var db = await Database.GetAsync();
+        item.IsDeleted = true;
+        item.Touch();
+        await db.UpdateAsync(item);
+
+        Ui.Success("Activity log entry removed.", "Deleted");
+        await LoadLogsAsync();
+    }
+
+    private async Task DeleteFilteredEntries()
+    {
+        var toDelete = Filtered.ToList();
+        if (toDelete.Count == 0) return;
+
+        bool ok = await Ui.ConfirmDeleteAsync(
+            "Clear Activity Logs?",
+            $"Are you sure you want to delete all {toDelete.Count} displayed activity log entry(s)? This cannot be undone.",
+            "Yes, Clear Logs");
+        if (!ok) return;
+
+        var db = await Database.GetAsync();
+        foreach (var entry in toDelete)
+        {
+            entry.IsDeleted = true;
+            entry.Touch();
+            await db.UpdateAsync(entry);
+        }
+
+        Ui.Success($"Cleared {toDelete.Count} activity log entry(s).", "Activity Log Cleared");
+        await LoadLogsAsync();
     }
 
     private static string Pretty(ActivityAction action) =>
